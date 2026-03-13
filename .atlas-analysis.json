@@ -1,0 +1,134 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "NestJS Better Auth",
+  "projectDescription": "A comprehensive NestJS integration library for Better Auth, providing seamless authentication and authorization.",
+  "theme": "mint",
+  "primaryColor": "#7c7c7c",
+  "lightColor": "#050505",
+  "darkColor": "#c8c8c8",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "core/auth-module",
+              "core/auth-guard",
+              "core/auth-service",
+              "core/session-management"
+            ]
+          },
+          {
+            "group": "Authentication",
+            "pages": [
+              "authentication/route-protection",
+              "authentication/decorators",
+              "authentication/session-decorator"
+            ]
+          },
+          {
+            "group": "Authorization",
+            "pages": [
+              "authorization/role-based-access",
+              "authorization/permission-based-access",
+              "authorization/organization-roles"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/hooks",
+              "advanced/body-parser",
+              "advanced/cors-configuration",
+              "advanced/middleware",
+              "advanced/websockets",
+              "advanced/graphql"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/module-options",
+              "configuration/adapters"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Module",
+            "pages": [
+              "api/auth-module"
+            ]
+          },
+          {
+            "group": "Services",
+            "pages": [
+              "api/auth-service",
+              "api/auth-guard"
+            ]
+          },
+          {
+            "group": "Decorators",
+            "pages": [
+              "api/decorators/session",
+              "api/decorators/allow-anonymous",
+              "api/decorators/optional-auth",
+              "api/decorators/roles",
+              "api/decorators/org-roles",
+              "api/decorators/user-has-permission",
+              "api/decorators/member-has-permission",
+              "api/decorators/hooks"
+            ]
+          },
+          {
+            "group": "Types",
+            "pages": [
+              "api/types"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Global authentication guard with route-level control",
+    "Seamless Better Auth integration with NestJS DI",
+    "Role-based and permission-based access control",
+    "Organization-level authorization support",
+    "Custom hooks with dependency injection",
+    "GraphQL and WebSocket authentication",
+    "Express and Fastify adapter support",
+    "Flexible body parser configuration"
+  ],
+  "publicApiSurface": [
+    "AuthModule.forRoot()",
+    "AuthModule.forRootAsync()",
+    "AuthService",
+    "AuthGuard",
+    "@Session()",
+    "@AllowAnonymous()",
+    "@OptionalAuth()",
+    "@Roles()",
+    "@OrgRoles()",
+    "@UserHasPermission()",
+    "@MemberHasPermission()",
+    "@Hook()",
+    "@BeforeHook()",
+    "@AfterHook()",
+    "UserSession",
+    "AuthHookContext"
+  ]
+}
