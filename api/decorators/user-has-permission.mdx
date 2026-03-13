@@ -1,0 +1,236 @@
+---
+title: "@UserHasPermission()"
+description: "Decorator for system-level permission-based access control"
+---
+
+## Overview
+
+`@UserHasPermission()` restricts access to routes based on user-level permissions using Better Auth's admin plugin access control system.
+
+## Import
+
+```typescript
+import { UserHasPermission } from '@thallesp/nestjs-better-auth';
+```
+
+## Type Signature
+
+```typescript
+const UserHasPermission: (options: UserHasPermissionOptions) => CustomDecorator
+```
+
+<ParamField path="options" type="UserHasPermissionOptions" required>
+  Permission check options
+  
+  <Expandable title="properties">
+    <ParamField path="permission" type="PermissionCheck">
+      A single permission to check (either this or `permissions`)
+    </ParamField>
+    
+    <ParamField path="permissions" type="PermissionCheck">
+      Multiple permissions to check (either this or `permission`)
+    </ParamField>
+    
+    <ParamField path="userId" type="string">
+      Check permissions for a specific user (defaults to current user)
+    </ParamField>
+    
+    <ParamField path="role" type="string">
+      Server-only: Check permissions for a specific role
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+## Implementation
+
+From [src/decorators.ts:95-104](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L95-L104):
+
+```typescript src/decorators.ts lines
+export const UserHasPermission = (
+  options: UserHasPermissionOptions,
+): CustomDecorator => {
+  if (!options.permission && !options.permissions) {
+    throw new Error(
+      "UserHasPermission: Either 'permission' or 'permissions' must be provided",
+    );
+  }
+  return SetMetadata('USER_HAS_PERMISSION', options);
+};
+```
+
+## Usage
+
+### Basic Permission Check
+
+```typescript project.controller.ts
+import { Controller, Get, Post, Delete } from '@nestjs/common';
+import { UserHasPermission } from '@thallesp/nestjs-better-auth';
+
+@Controller('projects')
+export class ProjectController {
+  @UserHasPermission({ permission: { project: ['create'] } })
+  @Post()
+  async createProject() {
+    return this.projectService.create();
+  }
+
+  @UserHasPermission({ permission: { project: ['update'] } })
+  @Post(':id')
+  async updateProject() {
+    return this.projectService.update();
+  }
+
+  @UserHasPermission({ permission: { project: ['delete'] } })
+  @Delete(':id')
+  async deleteProject() {
+    return this.projectService.delete();
+  }
+}
+```
+
+### Multiple Permissions
+
+```typescript
+import { Controller, Post } from '@nestjs/common';
+import { UserHasPermission } from '@thallesp/nestjs-better-auth';
+
+@Controller('sales')
+export class SalesController {
+  @UserHasPermission({
+    permissions: {
+      project: ['create'],
+      sale: ['create'],
+    },
+  })
+  @Post('project-sale')
+  async createProjectSale() {
+    // User needs both project:create AND sale:create permissions
+    return this.salesService.createProjectSale();
+  }
+}
+```
+
+### Multiple Actions on Same Resource
+
+```typescript
+import { Controller, Post } from '@nestjs/common';
+import { UserHasPermission } from '@thallesp/nestjs-better-auth';
+
+@Controller('projects')
+export class ProjectController {
+  @UserHasPermission({
+    permission: { project: ['create', 'update'] },
+  })
+  @Post('draft')
+  async saveDraft() {
+    // User needs project:create AND project:update permissions
+    return this.projectService.saveDraft();
+  }
+}
+```
+
+## Prerequisites
+
+Configure Better Auth with access control:
+
+```typescript auth.ts
+import { betterAuth } from 'better-auth';
+import { admin } from 'better-auth/plugins/admin';
+import { createAccessControl } from 'better-auth/plugins/access';
+
+// Define your permission schema
+const statement = {
+  project: ['create', 'share', 'update', 'delete'],
+  sale: ['create', 'read', 'update', 'delete'],
+} as const;
+
+const ac = createAccessControl(statement);
+
+// Define roles with permissions
+const editor = ac.newRole({
+  project: ['create', 'update'],
+});
+
+const admin = ac.newRole({
+  project: ['create', 'update', 'delete'],
+  sale: ['create', 'read', 'update', 'delete'],
+});
+
+export const auth = betterAuth({
+  plugins: [
+    admin({
+      ac,
+      roles: {
+        editor,
+        admin,
+      },
+    }),
+  ],
+});
+```
+
+## Authorization Logic
+
+From [src/auth-guard.ts:186-203](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L186-L203):
+
+```typescript src/auth-guard.ts lines
+const permissionCheck = this.reflector.getAllAndOverride<
+  | {
+      userId?: string;
+      role?: string;
+      permission?: Record<string, string[]>;
+      permissions?: Record<string, string[]>;
+    }
+  | undefined
+>('USER_HAS_PERMISSION', [context.getHandler(), context.getClass()]);
+
+if (permissionCheck) {
+  const hasPermission = await this.checkUserPermission(
+    session,
+    headers,
+    permissionCheck,
+  );
+  if (!hasPermission) throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+}
+```
+
+## Error Response
+
+If the user doesn't have the required permissions:
+
+```json
+{
+  "statusCode": 403,
+  "message": "Forbidden",
+  "error": "Forbidden"
+}
+```
+
+## PermissionCheck Type
+
+```typescript
+type PermissionCheck = Record<string, string[]>;
+```
+
+Example:
+
+```typescript
+const permissions: PermissionCheck = {
+  project: ['create', 'update'],
+  sale: ['read'],
+};
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="MemberHasPermission" icon="building" href="/api/decorators/member-has-permission">
+    Organization permission-based access
+  </Card>
+  <Card title="Permission-Based Access" icon="key" href="/authorization/permission-based-access">
+    Complete guide to permissions
+  </Card>
+  <Card title="Roles" icon="user-shield" href="/api/decorators/roles">
+    Role-based access control
+  </Card>
+</CardGroup>

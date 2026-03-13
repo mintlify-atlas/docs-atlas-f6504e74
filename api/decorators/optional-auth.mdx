@@ -1,0 +1,174 @@
+---
+title: "@OptionalAuth()"
+description: "Decorator to make authentication optional for routes"
+---
+
+## Overview
+
+`@OptionalAuth()` marks a route or controller as having optional authentication. The route allows both authenticated and unauthenticated requests.
+
+## Import
+
+```typescript
+import { OptionalAuth } from '@thallesp/nestjs-better-auth';
+```
+
+## Type Signature
+
+```typescript
+const OptionalAuth: () => CustomDecorator<string>
+```
+
+## Implementation
+
+From [src/decorators.ts:19-20](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L19-L20):
+
+```typescript src/decorators.ts lines
+export const OptionalAuth = (): CustomDecorator<string> =>
+  SetMetadata('OPTIONAL', true);
+```
+
+## Usage
+
+### Route-Level
+
+```typescript
+import { Controller, Get } from '@nestjs/common';
+import { OptionalAuth, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('posts')
+export class PostsController {
+  @Get()
+  @OptionalAuth()
+  async getPosts(@Session() session: UserSession | null) {
+    if (session) {
+      // Return personalized posts for authenticated users
+      return this.postsService.getPersonalizedPosts(session.user.id);
+    }
+    // Return public posts for anonymous users
+    return this.postsService.getPublicPosts();
+  }
+}
+```
+
+### Controller-Level
+
+```typescript
+import { Controller, Get } from '@nestjs/common';
+import { OptionalAuth, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@OptionalAuth()
+@Controller('content')
+export class ContentController {
+  @Get('articles')
+  async getArticles(@Session() session: UserSession | null) {
+    return this.contentService.getArticles(session?.user.id);
+  }
+
+  @Get('videos')
+  async getVideos(@Session() session: UserSession | null) {
+    return this.contentService.getVideos(session?.user.id);
+  }
+}
+```
+
+### Conditional Logic Based on Authentication
+
+```typescript
+import { Controller, Get } from '@nestjs/common';
+import { OptionalAuth, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('products')
+export class ProductsController {
+  @Get()
+  @OptionalAuth()
+  async getProducts(@Session() session: UserSession | null) {
+    const products = await this.productsService.findAll();
+    
+    if (session) {
+      // Add user-specific pricing for authenticated users
+      return this.productsService.addUserPricing(products, session.user.id);
+    }
+    
+    // Return standard pricing for anonymous users
+    return products;
+  }
+}
+```
+
+## How It Works
+
+When a route is marked with `@OptionalAuth()`:
+
+1. The `AuthGuard` attempts to retrieve the session
+2. If no session exists and the route has `@OptionalAuth()`, it returns `true`
+3. The session parameter will be `null` in this case
+4. If a session exists, it's attached to the request as normal
+
+From [src/auth-guard.ts:145-150](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L145-L150):
+
+```typescript src/auth-guard.ts lines
+const isOptional = this.reflector.getAllAndOverride<boolean>('OPTIONAL', [
+  context.getHandler(),
+  context.getClass(),
+]);
+
+if (!session && isOptional) return true;
+```
+
+## Difference from @AllowAnonymous()
+
+| Decorator | Session Retrieval | Use Case |
+|-----------|------------------|----------|
+| `@AllowAnonymous()` | Skipped entirely | Fully public routes (health checks, static content) |
+| `@OptionalAuth()` | Attempted, may be null | Routes that benefit from authentication but don't require it |
+
+## Type Safety
+
+When using `@OptionalAuth()`, ensure your session parameter type allows `null`:
+
+```typescript
+// ✅ Correct
+@OptionalAuth()
+async route(@Session() session: UserSession | null) {
+  if (session) {
+    // TypeScript knows session is not null here
+  }
+}
+
+// ❌ Incorrect - will cause type errors
+@OptionalAuth()
+async route(@Session() session: UserSession) {
+  // Session might be null!
+}
+```
+
+## Deprecated Alias
+
+<Warning>
+  `@Optional()` is deprecated. Use `@OptionalAuth()` instead.
+</Warning>
+
+```typescript
+import { Optional } from '@thallesp/nestjs-better-auth';
+
+@Optional() // Deprecated - use @OptionalAuth()
+@Get('legacy')
+async legacyRoute() {
+  // ...
+}
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="AllowAnonymous" icon="lock-open" href="/api/decorators/allow-anonymous">
+    Allow unauthenticated access
+  </Card>
+  <Card title="Session Decorator" icon="user" href="/api/decorators/session">
+    Access user sessions
+  </Card>
+  <Card title="Route Protection" icon="shield" href="/authentication/route-protection">
+    Learn about route protection
+  </Card>
+</CardGroup>

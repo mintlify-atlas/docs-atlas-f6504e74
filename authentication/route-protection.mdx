@@ -1,0 +1,360 @@
+---
+title: Route Protection
+description: Protect your NestJS routes with the built-in AuthGuard
+icon: shield
+---
+
+## Overview
+
+NestJS Better Auth provides **global route protection by default**. When you import `AuthModule`, an `AuthGuard` is automatically registered globally, meaning all routes require authentication unless explicitly marked as public or optional.
+
+<Info>
+  The `AuthGuard` works seamlessly across **HTTP**, **GraphQL**, and **WebSocket** contexts, providing consistent authentication across your entire application.
+</Info>
+
+## How It Works
+
+The `AuthGuard` is a NestJS guard that:
+
+1. Intercepts all incoming requests
+2. Extracts and validates the session using Better Auth's API
+3. Attaches session data to the request object
+4. Enforces authentication based on route decorators
+5. Throws appropriate exceptions for unauthorized or forbidden access
+
+```typescript src/auth-guard.ts
+@Injectable()
+export class AuthGuard implements CanActivate {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = await getRequestFromContext(context);
+    const session: UserSession | null = await this.options.auth.api.getSession({
+      headers: fromNodeHeaders(
+        request.headers || request?.handshake?.headers || [],
+      ),
+    });
+
+    request.session = session;
+    request.user = session?.user ?? null;
+
+    // Check decorators: @AllowAnonymous(), @OptionalAuth(), @Roles(), etc.
+    // ...
+  }
+}
+```
+
+## Basic Route Protection
+
+By default, all routes are protected and require authentication:
+
+```typescript
+import { Controller, Get } from "@nestjs/common";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+export class UserController {
+  // This route requires authentication
+  @Get("me")
+  async getProfile(@Session() session: UserSession) {
+    return { user: session.user };
+  }
+
+  // This route also requires authentication
+  @Get("settings")
+  async getSettings(@Session() session: UserSession) {
+    return { userId: session.user.id };
+  }
+}
+```
+
+<Warning>
+  Without explicit decorators, accessing a protected route without authentication will result in a **401 Unauthorized** error.
+</Warning>
+
+## Public Routes
+
+Use `@AllowAnonymous()` to make routes accessible without authentication:
+
+<CodeGroup>
+```typescript Method Level
+import { Controller, Get } from "@nestjs/common";
+import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+export class UserController {
+  @Get("protected")
+  async protectedRoute() {
+    // Requires authentication
+    return { message: "Protected" };
+  }
+
+  @AllowAnonymous()
+  @Get("public")
+  async publicRoute() {
+    // No authentication required
+    return { message: "This route is public" };
+  }
+}
+```
+
+```typescript Controller Level
+import { Controller, Get } from "@nestjs/common";
+import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
+
+@AllowAnonymous() // All routes in this controller are public
+@Controller("public")
+export class PublicController {
+  @Get("info")
+  async getInfo() {
+    return { message: "Public information" };
+  }
+
+  @Get("status")
+  async getStatus() {
+    return { status: "operational" };
+  }
+}
+```
+</CodeGroup>
+
+<Note>
+  `@AllowAnonymous()` is the recommended decorator. The deprecated alias `@Public()` is also available for backward compatibility.
+</Note>
+
+## Optional Authentication
+
+Use `@OptionalAuth()` for routes that work with or without authentication:
+
+```typescript
+import { Controller, Get } from "@nestjs/common";
+import { OptionalAuth, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("content")
+export class ContentController {
+  @OptionalAuth()
+  @Get("feed")
+  async getFeed(@Session() session: UserSession | null) {
+    if (session) {
+      // Return personalized content for authenticated users
+      return { personalized: true, userId: session.user.id };
+    }
+    // Return generic content for anonymous users
+    return { personalized: false, content: "generic feed" };
+  }
+}
+```
+
+<Tip>
+  Use `@OptionalAuth()` for features like personalized content, where you want to enhance the experience for authenticated users without blocking anonymous access.
+</Tip>
+
+## GraphQL Support
+
+The `AuthGuard` works identically with GraphQL resolvers:
+
+```typescript
+import { Resolver, Query } from "@nestjs/graphql";
+import { AllowAnonymous, OptionalAuth, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Resolver()
+export class UserResolver {
+  @Query(() => User)
+  async me(@Session() session: UserSession) {
+    // Protected by default
+    return session.user;
+  }
+
+  @AllowAnonymous()
+  @Query(() => String)
+  async publicMessage() {
+    return "This is public";
+  }
+
+  @OptionalAuth()
+  @Query(() => Feed)
+  async feed(@Session() session: UserSession | null) {
+    return { authenticated: !!session };
+  }
+}
+```
+
+## WebSocket Support
+
+For WebSocket gateways, you must explicitly apply the `AuthGuard`:
+
+<Steps>
+  <Step title="Import AuthGuard">
+    Import the `AuthGuard` from the library:
+
+    ```typescript
+    import { AuthGuard } from "@thallesp/nestjs-better-auth";
+    import { UseGuards } from "@nestjs/common";
+    ```
+  </Step>
+
+  <Step title="Apply to Gateway">
+    Use `@UseGuards(AuthGuard)` on your gateway class:
+
+    ```typescript
+    import { SubscribeMessage, WebSocketGateway } from "@nestjs/websockets";
+    import { UseGuards } from "@nestjs/common";
+    import { AuthGuard, AllowAnonymous } from "@thallesp/nestjs-better-auth";
+
+    @WebSocketGateway({
+      path: "/ws",
+      namespace: "chat",
+      cors: { origin: "*" },
+    })
+    @UseGuards(AuthGuard)
+    export class ChatGateway {
+      @SubscribeMessage("message")
+      handleMessage(client: any, payload: any) {
+        // Requires authentication
+        return { event: "message", data: payload };
+      }
+
+      @AllowAnonymous()
+      @SubscribeMessage("ping")
+      handlePing() {
+        // Public message handler
+        return { event: "pong" };
+      }
+    }
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+  WebSocket support requires the optional peer dependency `@nestjs/websockets` and `@nestjs/platform-socket.io`. Install them if you plan to use WebSocket authentication.
+</Warning>
+
+## Disabling Global Guard
+
+If you prefer manual control over guard application, disable the global guard:
+
+<Tabs>
+  <Tab title="Disable Global Guard">
+    ```typescript app.module.ts
+    import { Module } from "@nestjs/common";
+    import { AuthModule } from "@thallesp/nestjs-better-auth";
+    import { auth } from "./auth";
+
+    @Module({
+      imports: [
+        AuthModule.forRoot({
+          auth,
+          disableGlobalAuthGuard: true, // Disable global guard
+        }),
+      ],
+    })
+    export class AppModule {}
+    ```
+  </Tab>
+
+  <Tab title="Manual Guard Application">
+    ```typescript user.controller.ts
+    import { Controller, Get, UseGuards } from "@nestjs/common";
+    import { AuthGuard } from "@thallesp/nestjs-better-auth";
+
+    @Controller("users")
+    @UseGuards(AuthGuard) // Apply guard manually
+    export class UserController {
+      @Get("me")
+      async getProfile() {
+        return { message: "Protected route" };
+      }
+    }
+    ```
+  </Tab>
+
+  <Tab title="APP_GUARD Provider">
+    ```typescript app.module.ts
+    import { Module } from "@nestjs/common";
+    import { APP_GUARD } from "@nestjs/core";
+    import { AuthModule, AuthGuard } from "@thallesp/nestjs-better-auth";
+
+    @Module({
+      imports: [
+        AuthModule.forRoot({
+          auth,
+          disableGlobalAuthGuard: true,
+        }),
+      ],
+      providers: [
+        {
+          provide: APP_GUARD,
+          useClass: AuthGuard,
+        },
+      ],
+    })
+    export class AppModule {}
+    ```
+  </Tab>
+</Tabs>
+
+## Error Handling
+
+The `AuthGuard` throws context-appropriate exceptions:
+
+| Context | Unauthorized (401) | Forbidden (403) |
+|---------|-------------------|------------------|
+| HTTP | `UnauthorizedException` | `ForbiddenException` |
+| GraphQL | `UnauthorizedException` | `ForbiddenException` |
+| WebSocket | `WsException` | `WsException` |
+| RPC | `Error` | `Error` |
+
+```typescript
+// HTTP example
+await request(app.getHttpServer())
+  .get("/test/protected")
+  .expect(401)
+  .expect((res) => {
+    expect(res.body?.message).toBeDefined();
+  });
+
+// With insufficient permissions
+await request(app.getHttpServer())
+  .get("/test/admin-protected")
+  .set("Authorization", `Bearer ${token}`)
+  .expect(403)
+  .expect((res) => {
+    expect(res.body?.message).toContain("Insufficient permissions");
+  });
+```
+
+## Request Object Access
+
+After authentication, the guard attaches session data to the request:
+
+```typescript
+import { Controller, Get, Request } from "@nestjs/common";
+import type { Request as ExpressRequest } from "express";
+
+@Controller("users")
+export class UserController {
+  @Get("me")
+  async getProfile(@Request() req: ExpressRequest) {
+    // Session object with full authentication data
+    const session = req.session;
+    
+    // User object (useful for observability tools like Sentry)
+    const user = req.user;
+    
+    return { session, user };
+  }
+}
+```
+
+<Info>
+  The `req.user` property is particularly useful for integrating with observability and error tracking tools that automatically capture user context.
+</Info>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Decorators" icon="at" href="/authentication/decorators">
+    Learn about all available authentication decorators
+  </Card>
+  <Card title="Session Decorator" icon="user" href="/authentication/session-decorator">
+    Access user session data in your controllers
+  </Card>
+</CardGroup>

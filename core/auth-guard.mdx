@@ -1,0 +1,586 @@
+---
+title: 'AuthGuard'
+description: 'Protect routes with authentication and authorization checks'
+icon: 'shield'
+---
+
+## Overview
+
+The `AuthGuard` is a NestJS guard that validates authentication and authorization for incoming requests. It checks session validity, enforces role-based access control (RBAC), and validates permissions.
+
+<Info>
+  By default, `AuthGuard` is registered **globally** by the `AuthModule`. All routes require authentication unless explicitly marked with `@AllowAnonymous()` or `@OptionalAuth()`.
+</Info>
+
+## How It Works
+
+The guard implements the `CanActivate` interface and performs authentication checks on every request:
+
+<Steps>
+  <Step title="Session Retrieval">
+    The guard retrieves the user session from Better Auth using request headers.
+    
+    ```typescript auth-guard.ts:128-136
+    async canActivate(context: ExecutionContext): Promise<boolean> {
+      const request = await getRequestFromContext(context);
+      const session: UserSession | null = await this.options.auth.api.getSession({
+        headers: fromNodeHeaders(
+          request.headers || request?.handshake?.headers || [],
+        ),
+      });
+      
+      request.session = session;
+      request.user = session?.user ?? null;
+    ```
+  </Step>
+  
+  <Step title="Public Route Check">
+    If the route is marked with `@AllowAnonymous()`, the guard allows access immediately.
+    
+    ```typescript auth-guard.ts:138-143
+    const isPublic = this.reflector.getAllAndOverride<boolean>("PUBLIC", [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    
+    if (isPublic) return true;
+    ```
+  </Step>
+  
+  <Step title="Optional Auth Check">
+    If the route is marked with `@OptionalAuth()`, the guard allows access even without a session.
+    
+    ```typescript auth-guard.ts:145-150
+    const isOptional = this.reflector.getAllAndOverride<boolean>("OPTIONAL", [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    
+    if (!session && isOptional) return true;
+    ```
+  </Step>
+  
+  <Step title="Session Validation">
+    If no session exists and the route is not public/optional, the guard throws an `UnauthorizedException`.
+    
+    ```typescript auth-guard.ts:152-153
+    const ctxType = context.getType();
+    if (!session) throw await AuthContextErrorMap[ctxType].UNAUTHORIZED();
+    ```
+  </Step>
+  
+  <Step title="Authorization Checks">
+    The guard performs various authorization checks based on decorators:
+    - `@Roles()` - System-level role check
+    - `@OrgRoles()` - Organization-level role check
+    - `@UserHasPermission()` - User permission check
+    - `@MemberHasPermission()` - Organization member permission check
+    
+    ```typescript auth-guard.ts:160-221
+    // Check @Roles() - user.role only (admin plugin)
+    const requiredRoles = this.reflector.getAllAndOverride<string[]>("ROLES", [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    
+    if (requiredRoles && requiredRoles.length > 0) {
+      const hasRole = this.checkUserRole(session, requiredRoles);
+      if (!hasRole) throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+    }
+    
+    // Check @OrgRoles() - organization member role only
+    const requiredOrgRoles = this.reflector.getAllAndOverride<string[]>(
+      "ORG_ROLES",
+      [context.getHandler(), context.getClass()],
+    );
+    
+    if (requiredOrgRoles && requiredOrgRoles.length > 0) {
+      const hasOrgRole = await this.checkOrgRole(
+        session,
+        headers,
+        requiredOrgRoles,
+      );
+      if (!hasOrgRole) throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+    }
+    
+    // Permission checks...
+    ```
+  </Step>
+</Steps>
+
+## Session Type
+
+The guard provides a typed `UserSession` that extends Better Auth's session type:
+
+```typescript auth-guard.ts:29-36
+export type UserSession = BaseUserSession & {
+  user: BaseUserSession["user"] & {
+    role?: string | string[];
+  };
+  session: BaseUserSession["session"] & {
+    activeOrganizationId?: string;
+  };
+};
+```
+
+This type includes:
+- `user.role` - System-level role from Better Auth's admin plugin
+- `session.activeOrganizationId` - Active organization for organization-scoped checks
+
+## Context Support
+
+The guard supports multiple execution contexts with appropriate error handling:
+
+<CardGroup cols={2}>
+  <Card title="HTTP" icon="globe">
+    Standard REST API requests using Express or Fastify
+  </Card>
+  <Card title="GraphQL" icon="diagram-project">
+    GraphQL queries and mutations
+  </Card>
+  <Card title="WebSocket" icon="bolt">
+    WebSocket connections via `@nestjs/websockets`
+  </Card>
+  <Card title="RPC" icon="arrows-left-right">
+    Microservice RPC calls
+  </Card>
+</CardGroup>
+
+```typescript auth-guard.ts:61-105
+const AuthContextErrorMap: Record<
+  ContextType | "graphql",
+  Record<keyof typeof AuthErrorType, (args?: unknown) => Promise<Error>>
+> = {
+  http: {
+    UNAUTHORIZED: async (args) =>
+      new UnauthorizedException(
+        args ?? {
+          code: "UNAUTHORIZED",
+          message: "Unauthorized",
+        },
+      ),
+    FORBIDDEN: async (args) =>
+      new ForbiddenException(
+        args ?? {
+          code: "FORBIDDEN",
+          message: "Insufficient permissions",
+        },
+      ),
+  },
+  graphql: {
+    UNAUTHORIZED: async (args) => {
+      if (args) return new UnauthorizedException(args);
+      return new UnauthorizedException();
+    },
+    FORBIDDEN: async (args) => {
+      if (args) return new ForbiddenException(args);
+      return new ForbiddenException("Insufficient permissions");
+    },
+  },
+  ws: {
+    UNAUTHORIZED: async (args) => {
+      const WsExceptionClass = await getWsException();
+      return new WsExceptionClass(args ?? "UNAUTHORIZED");
+    },
+    FORBIDDEN: async (args) => {
+      const WsExceptionClass = await getWsException();
+      return new WsExceptionClass(args ?? "FORBIDDEN");
+    },
+  },
+  rpc: {
+    UNAUTHORIZED: async () => new Error("UNAUTHORIZED"),
+    FORBIDDEN: async () => new Error("FORBIDDEN"),
+  },
+};
+```
+
+## Usage Examples
+
+### Basic Route Protection
+
+All routes are protected by default:
+
+```typescript user.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('users')
+export class UserController {
+  // Protected by default - requires authentication
+  @Get('profile')
+  async getProfile(@Session() session: UserSession) {
+    return {
+      id: session.user.id,
+      email: session.user.email,
+    };
+  }
+}
+```
+
+### Public Routes
+
+Use `@AllowAnonymous()` to allow unauthenticated access:
+
+```typescript app.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
+
+@Controller()
+export class AppController {
+  @AllowAnonymous()
+  @Get('health')
+  healthCheck() {
+    return { status: 'ok' };
+  }
+  
+  @AllowAnonymous()
+  @Get('public-data')
+  getPublicData() {
+    return { data: 'Available to everyone' };
+  }
+}
+```
+
+### Optional Authentication
+
+Use `@OptionalAuth()` to allow both authenticated and unauthenticated access:
+
+```typescript content.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { OptionalAuth, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('content')
+export class ContentController {
+  @OptionalAuth()
+  @Get('feed')
+  async getFeed(@Session() session: UserSession | null) {
+    if (session) {
+      // Return personalized feed for authenticated users
+      return { feed: 'personalized', userId: session.user.id };
+    }
+    // Return generic feed for anonymous users
+    return { feed: 'generic' };
+  }
+}
+```
+
+### Role-Based Access Control
+
+#### System-Level Roles
+
+Use `@Roles()` to check `user.role` from Better Auth's admin plugin:
+
+```typescript admin.controller.ts
+import { Controller, Get, Delete, Param } from '@nestjs/common';
+import { Roles } from '@thallesp/nestjs-better-auth';
+
+@Controller('admin')
+export class AdminController {
+  @Roles(['admin'])
+  @Get('users')
+  async getAllUsers() {
+    // Only users with user.role = 'admin' can access
+    return { users: [] };
+  }
+  
+  @Roles(['admin', 'moderator'])
+  @Delete('posts/:id')
+  async deletePost(@Param('id') id: string) {
+    // Users with user.role = 'admin' OR 'moderator' can access
+    return { deleted: id };
+  }
+}
+```
+
+The role check implementation:
+
+```typescript auth-guard.ts:290-295
+private checkUserRole(
+  session: UserSession,
+  requiredRoles: string[],
+): boolean {
+  return this.matchesRequiredRole(session.user.role, requiredRoles);
+}
+```
+
+#### Organization-Level Roles
+
+Use `@OrgRoles()` to check organization member roles:
+
+```typescript org.controller.ts
+import { Controller, Get, Put, Param } from '@nestjs/common';
+import { OrgRoles, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('organizations')
+export class OrganizationController {
+  @OrgRoles(['owner'])
+  @Put(':id/settings')
+  async updateSettings(
+    @Param('id') id: string,
+    @Session() session: UserSession,
+  ) {
+    // Only org owners can update settings
+    // Requires activeOrganizationId in session
+    return { updated: true };
+  }
+  
+  @OrgRoles(['owner', 'admin'])
+  @Get(':id/members')
+  async getMembers(@Param('id') id: string) {
+    // Org owners and admins can view members
+    return { members: [] };
+  }
+}
+```
+
+<Warning>
+  `@OrgRoles()` requires an `activeOrganizationId` in the session. If no active organization is set, the guard returns `false` and throws a `ForbiddenException`.
+</Warning>
+
+The organization role check implementation:
+
+```typescript auth-guard.ts:306-325
+private async checkOrgRole(
+  session: UserSession,
+  headers: Headers,
+  requiredRoles: string[],
+): Promise<boolean> {
+  const activeOrgId = session.session?.activeOrganizationId;
+  if (!activeOrgId) {
+    return false;
+  }
+  
+  try {
+    const memberRole = await this.getMemberRoleInOrganization(headers);
+    return this.matchesRequiredRole(memberRole, requiredRoles);
+  } catch (error) {
+    // Log error for debugging but return false to trigger 403 Forbidden
+    // instead of letting the error propagate as a 500
+    console.error("Organization plugin error:", error);
+    return false;
+  }
+}
+```
+
+### Permission-Based Access Control
+
+#### User Permissions
+
+Use `@UserHasPermission()` for fine-grained access control:
+
+```typescript project.controller.ts
+import { Controller, Post, Delete, Param } from '@nestjs/common';
+import { UserHasPermission } from '@thallesp/nestjs-better-auth';
+
+@Controller('projects')
+export class ProjectController {
+  @UserHasPermission({ permission: { project: ['create'] } })
+  @Post()
+  async createProject() {
+    // Only users with project:create permission
+    return { created: true };
+  }
+  
+  @UserHasPermission({ permission: { project: ['delete'] } })
+  @Delete(':id')
+  async deleteProject(@Param('id') id: string) {
+    // Only users with project:delete permission
+    return { deleted: id };
+  }
+  
+  @UserHasPermission({
+    permissions: { project: ['create'], sale: ['create'] },
+  })
+  @Post('full-cycle')
+  async createFullCycle() {
+    // Requires both project:create AND sale:create permissions
+    return { created: true };
+  }
+}
+```
+
+The permission check calls Better Auth's API:
+
+```typescript auth-guard.ts:336-403
+private async checkUserPermission(
+  session: UserSession,
+  headers: Headers,
+  permissionCheck: {
+    userId?: string;
+    role?: string;
+    permission?: Record<string, string[]>;
+    permissions?: Record<string, string[]>;
+  },
+): Promise<boolean> {
+  try {
+    const authApi = this.options.auth.api as any;
+    
+    // Check if userHasPermission API is available
+    if (typeof authApi.userHasPermission !== "function") {
+      console.error(
+        "userHasPermission API not available. Make sure access control is configured in Better Auth.",
+      );
+      return false;
+    }
+    
+    // Build the request body
+    const body: {
+      userId?: string;
+      role?: string;
+      permissions?: Record<string, string[]>;
+    } = {};
+    
+    // Use provided userId or default to current user's ID
+    if (permissionCheck.userId) {
+      body.userId = permissionCheck.userId;
+    } else if (session.user.id) {
+      body.userId = session.user.id;
+    }
+    
+    // Add role if provided (server-only)
+    if (permissionCheck.role) {
+      body.role = permissionCheck.role;
+    }
+    
+    // Better Auth expects the pluralized payload shape.
+    if (permissionCheck.permission) {
+      body.permissions = permissionCheck.permission;
+    } else if (permissionCheck.permissions) {
+      body.permissions = permissionCheck.permissions;
+    }
+    
+    // Call the Better Auth userHasPermission API
+    const result = await authApi.userHasPermission({
+      body,
+      headers,
+    });
+    if (result?.success) {
+      return true;
+    }
+    
+    return false;
+  } catch (error) {
+    console.error("Permission check error:", error);
+    return false;
+  }
+}
+```
+
+#### Organization Member Permissions
+
+Use `@MemberHasPermission()` for organization-scoped permissions:
+
+```typescript org-project.controller.ts
+import { Controller, Post, Delete, Param } from '@nestjs/common';
+import { MemberHasPermission, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('org/projects')
+export class OrgProjectController {
+  @MemberHasPermission({ permissions: { project: ['create'] } })
+  @Post()
+  async createProject(@Session() session: UserSession) {
+    // Only org members with project:create permission
+    // Requires activeOrganizationId in session
+    return {
+      created: true,
+      orgId: session.session.activeOrganizationId,
+    };
+  }
+  
+  @MemberHasPermission({ permissions: { project: ['delete'] } })
+  @Delete(':id')
+  async deleteProject(@Param('id') id: string) {
+    return { deleted: id };
+  }
+}
+```
+
+### WebSocket Authentication
+
+Apply the guard to WebSocket gateways:
+
+```typescript chat.gateway.ts
+import { WebSocketGateway, SubscribeMessage, UseGuards } from '@nestjs/websockets';
+import { AuthGuard, Session, UserSession, AllowAnonymous } from '@thallesp/nestjs-better-auth';
+
+@WebSocketGateway({ cors: { origin: '*' } })
+@UseGuards(AuthGuard)
+export class ChatGateway {
+  @SubscribeMessage('message')
+  handleMessage(@Session() session: UserSession) {
+    // Requires authentication
+    return { userId: session.user.id };
+  }
+  
+  @AllowAnonymous()
+  @SubscribeMessage('ping')
+  handlePing() {
+    // Public WebSocket event
+    return { pong: true };
+  }
+}
+```
+
+<Info>
+  WebSocket support requires the optional peer dependency `@nestjs/websockets`. The guard lazy-loads `WsException` to avoid requiring this package unless you use WebSockets.
+</Info>
+
+### GraphQL Authentication
+
+The guard works seamlessly with GraphQL resolvers:
+
+```typescript user.resolver.ts
+import { Resolver, Query, Mutation } from '@nestjs/graphql';
+import { AllowAnonymous, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Resolver('User')
+export class UserResolver {
+  @Query('me')
+  async getMe(@Session() session: UserSession) {
+    // Protected by default
+    return session.user;
+  }
+  
+  @AllowAnonymous()
+  @Query('publicUsers')
+  async getPublicUsers() {
+    // Public GraphQL query
+    return [];
+  }
+}
+```
+
+## Manual Guard Usage
+
+If you disable the global guard, apply it manually:
+
+```typescript user.controller.ts
+import { Controller, Get, UseGuards } from '@nestjs/common';
+import { AuthGuard, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('users')
+@UseGuards(AuthGuard)
+export class UserController {
+  @Get('profile')
+  async getProfile(@Session() session: UserSession) {
+    return session.user;
+  }
+}
+```
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="AuthModule" icon="cube" href="/core/auth-module">
+    Configure authentication module settings
+  </Card>
+  <Card title="Session Management" icon="key" href="/core/session-management">
+    Learn how to access and manage sessions
+  </Card>
+  <Card title="Decorators" icon="at" href="/authentication/decorators">
+    View all available authentication decorators
+  </Card>
+  <Card title="Authorization" icon="lock" href="/authorization/role-based-access">
+    Deep dive into RBAC and permissions
+  </Card>
+</CardGroup>

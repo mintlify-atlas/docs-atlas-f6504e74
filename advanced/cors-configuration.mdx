@@ -1,0 +1,343 @@
+---
+title: CORS Configuration
+description: Configure Cross-Origin Resource Sharing (CORS) for Better Auth routes in your NestJS application
+---
+
+CORS (Cross-Origin Resource Sharing) is essential when your frontend and backend are hosted on different domains. NestJS Better Auth provides automatic CORS handling for Better Auth routes based on your Better Auth `trustedOrigins` configuration.
+
+## How It Works
+
+<Info>
+  When you configure `trustedOrigins` in your Better Auth config, NestJS Better Auth automatically applies CORS headers to Better Auth routes.
+</Info>
+
+The library handles:
+
+- **Preflight requests** (`OPTIONS`): Returns appropriate CORS headers
+- **Actual requests** (`GET`, `POST`, etc.): Adds CORS headers to responses
+- **Credentials**: Enables `Access-Control-Allow-Credentials: true`
+- **Origin validation**: Only allows requests from trusted origins
+
+## Basic Configuration
+
+<Steps>
+  <Step title="Configure Trusted Origins">
+    Set `trustedOrigins` in your Better Auth config:
+
+    ```ts auth.ts
+    import { betterAuth } from "better-auth";
+
+    export const auth = betterAuth({
+      basePath: "/api/auth",
+      trustedOrigins: [
+        "http://localhost:3000",    // Local development
+        "https://app.example.com",  // Production frontend
+      ],
+      database: {
+        // your database config
+      },
+    });
+    ```
+  </Step>
+
+  <Step title="Import AuthModule">
+    The module automatically applies CORS to Better Auth routes:
+
+    ```ts app.module.ts
+    import { Module } from "@nestjs/common";
+    import { AuthModule } from "@thallesp/nestjs-better-auth";
+    import { auth } from "./auth";
+
+    @Module({
+      imports: [
+        AuthModule.forRoot({
+          auth, // CORS automatically configured from trustedOrigins
+        }),
+      ],
+    })
+    export class AppModule {}
+    ```
+  </Step>
+</Steps>
+
+## Origin Patterns
+
+Better Auth supports wildcard patterns in trusted origins:
+
+```ts auth.ts
+export const auth = betterAuth({
+  trustedOrigins: [
+    "http://localhost:*",           // Any port on localhost
+    "https://*.example.com",        // Any subdomain of example.com
+    "https://app-*.vercel.app",     // Preview deployments
+    "*",                            // Allow all origins (not recommended for production)
+  ],
+});
+```
+
+<Warning>
+  Using `"*"` allows **all origins** to access your API. This is insecure for production and should only be used during development.
+</Warning>
+
+## CORS Headers Applied
+
+The library automatically sets these CORS headers:
+
+| Header | Value | Description |
+|--------|-------|-------------|
+| `Access-Control-Allow-Origin` | Request origin (if trusted) | The origin allowed to access the resource |
+| `Access-Control-Allow-Credentials` | `true` | Allows cookies and authorization headers |
+| `Access-Control-Allow-Methods` | `GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS` | Allowed HTTP methods |
+| `Access-Control-Allow-Headers` | Request headers | Headers the client is allowed to send |
+| `Vary` | `Origin, Access-Control-Request-Headers` | Varies response based on origin/headers |
+
+## Fastify-Specific Behavior
+
+<Note>
+  On Fastify, Better Auth routes are mounted through middleware, so app-level `@fastify/cors` does **not** fully cover them automatically.
+</Note>
+
+NestJS Better Auth handles this by:
+
+1. Checking if `@fastify/cors` is already registered
+2. Logging a warning if detected (no duplicate registration)
+3. Applying Better Auth route CORS from `trustedOrigins`
+
+### Example with Fastify
+
+```ts main.ts
+import { NestFactory } from "@nestjs/core";
+import { FastifyAdapter, NestFastifyApplication } from "@nestjs/platform-fastify";
+import { AppModule } from "./app.module";
+import cors from "@fastify/cors";
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter({ bodyParser: false }),
+  );
+
+  // Optional: Register @fastify/cors for non-auth routes
+  await app.register(cors, {
+    origin: ["http://localhost:3000"],
+    credentials: true,
+  });
+
+  await app.listen(3000);
+}
+bootstrap();
+```
+
+```ts auth.ts
+export const auth = betterAuth({
+  basePath: "/api/auth",
+  trustedOrigins: ["http://localhost:3000"],
+  // Auth routes get CORS automatically
+});
+```
+
+<Info>
+  The library detects existing `@fastify/cors` registration and logs a warning once. CORS still works correctly for Better Auth routes.
+</Info>
+
+## Disabling Automatic CORS
+
+If you need full control over CORS, disable automatic CORS configuration:
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  disableTrustedOriginsCors: true, // Disable automatic CORS
+})
+```
+
+<Warning>
+  When `disableTrustedOriginsCors: true`, you **must** manually configure CORS for Better Auth routes, or requests from browsers will fail.
+</Warning>
+
+### Manual CORS Setup (Fastify)
+
+```ts main.ts
+import { NestFactory } from "@nestjs/core";
+import { FastifyAdapter, NestFastifyApplication } from "@nestjs/platform-fastify";
+import { AppModule } from "./app.module";
+import cors from "@fastify/cors";
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter({ bodyParser: false }),
+  );
+
+  // Register CORS manually
+  await app.register(cors, {
+    origin: ["http://localhost:3000", "https://app.example.com"],
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+  });
+
+  await app.listen(3000);
+}
+bootstrap();
+```
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  disableTrustedOriginsCors: true, // You handle CORS
+})
+```
+
+## Testing CORS
+
+Test CORS configuration with a preflight request:
+
+```bash
+curl -X OPTIONS http://localhost:3000/api/auth/sign-in/email \
+  -H "Origin: http://localhost:3000" \
+  -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: content-type" \
+  -v
+```
+
+Expected response headers:
+
+```
+HTTP/1.1 204 No Content
+Access-Control-Allow-Origin: http://localhost:3000
+Access-Control-Allow-Credentials: true
+Access-Control-Allow-Methods: GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS
+Access-Control-Allow-Headers: content-type
+Vary: Origin, Access-Control-Request-Headers
+```
+
+## Common Scenarios
+
+<CodeGroup>
+```ts Development Setup
+// Allow localhost on any port
+export const auth = betterAuth({
+  trustedOrigins: [
+    "http://localhost:*",
+    "http://127.0.0.1:*",
+  ],
+});
+```
+
+```ts Production Setup
+// Only allow specific production domains
+export const auth = betterAuth({
+  trustedOrigins: [
+    "https://app.example.com",
+    "https://www.example.com",
+  ],
+});
+```
+
+```ts Multi-Environment Setup
+// Use environment variables
+export const auth = betterAuth({
+  trustedOrigins: process.env.TRUSTED_ORIGINS?.split(",") ?? [],
+});
+
+// .env.development
+// TRUSTED_ORIGINS=http://localhost:3000,http://localhost:5173
+
+// .env.production
+// TRUSTED_ORIGINS=https://app.example.com,https://www.example.com
+```
+
+```ts Preview Deployments
+// Support dynamic preview URLs (e.g., Vercel)
+export const auth = betterAuth({
+  trustedOrigins: [
+    "https://app.example.com",           // Production
+    "https://*.vercel.app",              // All Vercel previews
+    "https://pr-*.example-preview.com", // PR previews
+  ],
+});
+```
+</CodeGroup>
+
+## Implementation Details
+
+The CORS middleware checks the `Origin` header and validates against patterns:
+
+```ts src/middlewares.ts
+function matchesOriginPattern(origin: string, pattern: string) {
+  if (pattern === "*") return true;
+  
+  // Convert wildcard pattern to regex
+  const regex = new RegExp(
+    `^${pattern.split("*").map(escapeRegex).join(".*")}$`
+  );
+  return regex.test(origin);
+}
+
+function isAllowedOrigin(origin: string, trustedOrigins: string[]) {
+  return trustedOrigins.some((trustedOrigin) =>
+    matchesOriginPattern(origin, trustedOrigin)
+  );
+}
+```
+
+## Troubleshooting
+
+<Accordion title="CORS error: 'No Access-Control-Allow-Origin header'">
+  The origin is not in your `trustedOrigins`. Check:
+  - Origin matches exactly (including protocol and port)
+  - Wildcard patterns are correct
+  - `trustedOrigins` is configured in Better Auth config
+</Accordion>
+
+<Accordion title="Credentials are not included in CORS response">
+  The library always sets `Access-Control-Allow-Credentials: true`. Ensure your client sends credentials:
+  ```ts
+  fetch('http://localhost:3000/api/auth/session', {
+    credentials: 'include', // Required for cookies
+  });
+  ```
+</Accordion>
+
+<Accordion title="Fastify CORS not working">
+  Better Auth routes on Fastify use middleware, not Fastify's routing. The library handles this automatically unless `disableTrustedOriginsCors: true`.
+</Accordion>
+
+<Accordion title="Preflight requests fail">
+  Ensure your client sends `OPTIONS` requests with:
+  - `Origin` header
+  - `Access-Control-Request-Method` header
+  - `Access-Control-Request-Headers` header (if sending custom headers)
+</Accordion>
+
+## Best Practices
+
+<Card title="Use Specific Origins in Production" icon="shield">
+  Avoid wildcards in production. Explicitly list all allowed origins for better security.
+</Card>
+
+<Card title="Use Environment Variables" icon="gear">
+  Store trusted origins in environment variables for easy configuration across environments.
+</Card>
+
+<Card title="Test CORS in Staging" icon="flask">
+  Always test CORS configuration in a staging environment before deploying to production.
+</Card>
+
+<Card title="Monitor CORS Errors" icon="chart-line">
+  Log CORS failures to identify misconfigurations or unauthorized access attempts.
+</Card>
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Module Configuration" icon="gear" href="/configuration/module-options">
+    View all module configuration options
+  </Card>
+  <Card title="Middleware" icon="layer-group" href="/advanced/middleware">
+    Learn about custom middleware integration
+  </Card>
+  <Card title="Better Auth Trusted Origins" icon="link" href="https://www.better-auth.com/docs/concepts/trusted-origins">
+    Better Auth documentation on trusted origins
+  </Card>
+</CardGroup>

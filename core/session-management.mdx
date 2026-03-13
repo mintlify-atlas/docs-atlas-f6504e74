@@ -1,0 +1,538 @@
+---
+title: 'Session Management'
+description: 'Access and manage user sessions in your NestJS application'
+icon: 'key'
+---
+
+## Overview
+
+Session management in NestJS Better Auth is handled through the `@Session()` decorator and the request object. The `AuthGuard` automatically retrieves the session from Better Auth and attaches it to every request, making it easily accessible throughout your application.
+
+<Info>
+  Sessions are retrieved using Better Auth's `getSession()` API, which validates the session cookie and returns the complete user session including user data and metadata.
+</Info>
+
+## How Sessions Work
+
+When a request comes in, the `AuthGuard` performs session retrieval:
+
+<Steps>
+  <Step title="Extract Headers">
+    The guard extracts request headers containing the session cookie.
+    
+    ```typescript auth-guard.ts:128-133
+    async canActivate(context: ExecutionContext): Promise<boolean> {
+      const request = await getRequestFromContext(context);
+      const session: UserSession | null = await this.options.auth.api.getSession({
+        headers: fromNodeHeaders(
+          request.headers || request?.handshake?.headers || [],
+        ),
+      });
+    ```
+  </Step>
+  
+  <Step title="Call Better Auth API">
+    The guard calls Better Auth's `getSession()` API to validate and retrieve the session.
+    
+    ```typescript
+    const session = await this.options.auth.api.getSession({
+      headers: fromNodeHeaders(request.headers),
+    });
+    ```
+  </Step>
+  
+  <Step title="Attach to Request">
+    The session is attached to both `req.session` and `req.user` for easy access.
+    
+    ```typescript auth-guard.ts:135-136
+    request.session = session;
+    request.user = session?.user ?? null; // useful for observability tools like Sentry
+    ```
+  </Step>
+</Steps>
+
+## Session Type
+
+The `UserSession` type extends Better Auth's base session with additional fields:
+
+```typescript auth-guard.ts:25-36
+export type BaseUserSession = NonNullable<
+  Awaited<ReturnType<ReturnType<typeof getSession>>>
+>;
+
+export type UserSession = BaseUserSession & {
+  user: BaseUserSession["user"] & {
+    role?: string | string[];
+  };
+  session: BaseUserSession["session"] & {
+    activeOrganizationId?: string;
+  };
+};
+```
+
+### Session Properties
+
+<ParamField path="user" type="object">
+  The authenticated user object
+  
+  <ParamField path="user.id" type="string">
+    Unique user identifier
+  </ParamField>
+  
+  <ParamField path="user.email" type="string">
+    User's email address
+  </ParamField>
+  
+  <ParamField path="user.name" type="string">
+    User's display name
+  </ParamField>
+  
+  <ParamField path="user.image" type="string | null">
+    User's avatar/profile image URL
+  </ParamField>
+  
+  <ParamField path="user.role" type="string | string[] | undefined">
+    System-level role(s) from Better Auth's admin plugin
+  </ParamField>
+  
+  <ParamField path="user.emailVerified" type="boolean">
+    Whether the user's email is verified
+  </ParamField>
+  
+  <ParamField path="user.createdAt" type="Date">
+    When the user account was created
+  </ParamField>
+  
+  <ParamField path="user.updatedAt" type="Date">
+    When the user account was last updated
+  </ParamField>
+</ParamField>
+
+<ParamField path="session" type="object">
+  The session metadata
+  
+  <ParamField path="session.id" type="string">
+    Unique session identifier
+  </ParamField>
+  
+  <ParamField path="session.userId" type="string">
+    ID of the user who owns this session
+  </ParamField>
+  
+  <ParamField path="session.expiresAt" type="Date">
+    When the session expires
+  </ParamField>
+  
+  <ParamField path="session.token" type="string">
+    Session token (usually stored in cookie)
+  </ParamField>
+  
+  <ParamField path="session.ipAddress" type="string | null">
+    IP address where the session was created
+  </ParamField>
+  
+  <ParamField path="session.userAgent" type="string | null">
+    User agent string from session creation
+  </ParamField>
+  
+  <ParamField path="session.activeOrganizationId" type="string | undefined">
+    Currently active organization (from organization plugin)
+  </ParamField>
+</ParamField>
+
+## Accessing Sessions
+
+### Using the @Session() Decorator
+
+The recommended way to access the session is using the `@Session()` decorator:
+
+```typescript user.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('user')
+export class UserController {
+  @Get('profile')
+  async getProfile(@Session() session: UserSession) {
+    return {
+      id: session.user.id,
+      email: session.user.email,
+      name: session.user.name,
+      role: session.user.role,
+    };
+  }
+  
+  @Get('session-info')
+  async getSessionInfo(@Session() session: UserSession) {
+    return {
+      sessionId: session.session.id,
+      expiresAt: session.session.expiresAt,
+      ipAddress: session.session.ipAddress,
+      userAgent: session.session.userAgent,
+    };
+  }
+}
+```
+
+The decorator implementation extracts the session from the request:
+
+```typescript decorators.ts:154-160
+export const Session: ReturnType<typeof createParamDecorator> =
+  createParamDecorator(
+    async (_data: unknown, context: ExecutionContext): Promise<unknown> => {
+      const request = await getRequestFromContext(context);
+      return request.session;
+    },
+  );
+```
+
+### Using the Request Object
+
+You can also access the session through the request object:
+
+```typescript user.controller.ts
+import { Controller, Get, Request } from '@nestjs/common';
+import type { Request as ExpressRequest } from 'express';
+import type { UserSession } from '@thallesp/nestjs-better-auth';
+
+interface AuthenticatedRequest extends ExpressRequest {
+  session: UserSession;
+  user: UserSession['user'];
+}
+
+@Controller('user')
+export class UserController {
+  @Get('me')
+  async getMe(@Request() req: AuthenticatedRequest) {
+    return {
+      session: req.session,
+      user: req.user, // Same as req.session.user
+    };
+  }
+}
+```
+
+<Note>
+  Both `req.session` and `req.user` are set by the `AuthGuard`. The `req.user` shortcut is particularly useful for observability tools like Sentry that expect a `user` property on the request.
+</Note>
+
+### Optional Sessions
+
+For routes with optional authentication, handle null sessions:
+
+```typescript content.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { OptionalAuth, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('content')
+export class ContentController {
+  @OptionalAuth()
+  @Get('feed')
+  async getFeed(@Session() session: UserSession | null) {
+    if (session) {
+      return this.getPersonalizedFeed(session.user.id);
+    }
+    return this.getPublicFeed();
+  }
+  
+  private async getPersonalizedFeed(userId: string) {
+    // Return personalized content
+    return { feed: 'personalized', userId };
+  }
+  
+  private async getPublicFeed() {
+    // Return generic content
+    return { feed: 'public' };
+  }
+}
+```
+
+## Working with Organizations
+
+When using Better Auth's organization plugin, sessions include the active organization:
+
+```typescript org.controller.ts
+import { Controller, Get, Post, Body } from '@nestjs/common';
+import { Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('org')
+export class OrgController {
+  @Get('current')
+  async getCurrentOrg(@Session() session: UserSession) {
+    const orgId = session.session.activeOrganizationId;
+    
+    if (!orgId) {
+      return { message: 'No active organization' };
+    }
+    
+    return {
+      organizationId: orgId,
+      userId: session.user.id,
+    };
+  }
+  
+  @Post('create-project')
+  async createProject(
+    @Session() session: UserSession,
+    @Body('name') name: string,
+  ) {
+    const orgId = session.session.activeOrganizationId;
+    
+    if (!orgId) {
+      throw new Error('No active organization. Please select an organization first.');
+    }
+    
+    // Create project in the active organization
+    return {
+      project: { name, organizationId: orgId },
+      createdBy: session.user.id,
+    };
+  }
+}
+```
+
+<Warning>
+  The `@OrgRoles()` and `@MemberHasPermission()` decorators require an `activeOrganizationId` in the session. If not present, the guard will deny access.
+</Warning>
+
+## Session Validation
+
+Sessions are automatically validated by the `AuthGuard`. Invalid or expired sessions result in authentication errors:
+
+```typescript
+// Valid session - passes authentication
+{
+  user: { id: '123', email: 'user@example.com', ... },
+  session: { id: 'session-456', expiresAt: '2025-01-01', ... }
+}
+
+// Expired session - throws UnauthorizedException
+// (Better Auth returns null for expired sessions)
+```
+
+## Manual Session Operations
+
+Use the `AuthService` to manually manage sessions:
+
+### Get Current Session
+
+```typescript session.service.ts
+import { Injectable } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { IncomingHttpHeaders } from 'http';
+import { auth } from '../auth';
+
+@Injectable()
+export class SessionService {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  async getCurrentSession(headers: IncomingHttpHeaders) {
+    const session = await this.authService.api.getSession({
+      headers: fromNodeHeaders(headers),
+    });
+    
+    return session;
+  }
+}
+```
+
+### List All Sessions
+
+```typescript session.controller.ts
+import { Controller, Get, Request } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request as ExpressRequest } from 'express';
+import { auth } from '../auth';
+
+@Controller('sessions')
+export class SessionController {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  @Get()
+  async listAllSessions(@Request() req: ExpressRequest) {
+    const sessions = await this.authService.api.listSessions({
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return {
+      sessions: sessions.map(session => ({
+        id: session.id,
+        createdAt: session.createdAt,
+        expiresAt: session.expiresAt,
+        ipAddress: session.ipAddress,
+        userAgent: session.userAgent,
+        isCurrent: session.id === req.session?.session.id,
+      })),
+    };
+  }
+}
+```
+
+### Revoke Sessions
+
+```typescript session.controller.ts
+import { Controller, Delete, Param, Request } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request as ExpressRequest } from 'express';
+import { auth } from '../auth';
+
+@Controller('sessions')
+export class SessionController {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  @Delete(':id')
+  async revokeSession(
+    @Param('id') sessionId: string,
+    @Request() req: ExpressRequest,
+  ) {
+    // Revoke a specific session
+    await this.authService.api.revokeSession({
+      sessionId,
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { revoked: true, sessionId };
+  }
+  
+  @Delete('others/all')
+  async revokeOtherSessions(@Request() req: ExpressRequest) {
+    // Revoke all sessions except the current one
+    await this.authService.api.revokeOtherSessions({
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { revoked: 'all-except-current' };
+  }
+}
+```
+
+## Session in GraphQL
+
+The `@Session()` decorator works seamlessly with GraphQL resolvers:
+
+```typescript user.resolver.ts
+import { Resolver, Query, Mutation, Args } from '@nestjs/graphql';
+import { Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Resolver('User')
+export class UserResolver {
+  @Query('me')
+  async me(@Session() session: UserSession) {
+    return session.user;
+  }
+  
+  @Query('myOrganization')
+  async myOrganization(@Session() session: UserSession) {
+    return {
+      activeOrgId: session.session.activeOrganizationId,
+      userId: session.user.id,
+    };
+  }
+  
+  @Mutation('updateProfile')
+  async updateProfile(
+    @Session() session: UserSession,
+    @Args('name') name: string,
+  ) {
+    // Update using session.user.id
+    return { id: session.user.id, name };
+  }
+}
+```
+
+## Session in WebSockets
+
+Access sessions in WebSocket handlers:
+
+```typescript chat.gateway.ts
+import { WebSocketGateway, SubscribeMessage, UseGuards } from '@nestjs/websockets';
+import { AuthGuard, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@WebSocketGateway({ cors: { origin: '*' } })
+@UseGuards(AuthGuard)
+export class ChatGateway {
+  @SubscribeMessage('send-message')
+  handleMessage(
+    @Session() session: UserSession,
+    payload: { message: string },
+  ) {
+    return {
+      userId: session.user.id,
+      userName: session.user.name,
+      message: payload.message,
+      timestamp: new Date(),
+    };
+  }
+  
+  @SubscribeMessage('join-org-room')
+  handleJoinOrgRoom(@Session() session: UserSession) {
+    const orgId = session.session.activeOrganizationId;
+    
+    if (!orgId) {
+      return { error: 'No active organization' };
+    }
+    
+    return {
+      joined: `org-${orgId}`,
+      userId: session.user.id,
+    };
+  }
+}
+```
+
+## Best Practices
+
+<Card title="Use the @Session() Decorator" icon="check">
+  Always prefer the `@Session()` decorator over manually accessing `req.session` for better type safety and cleaner code.
+</Card>
+
+<Card title="Handle Null Sessions" icon="circle-exclamation">
+  When using `@OptionalAuth()`, always check if the session is null before accessing its properties.
+</Card>
+
+<Card title="Don't Store Sensitive Data" icon="lock">
+  Sessions contain user information, but avoid storing sensitive data. Use session data as a reference to fetch additional information from your database.
+</Card>
+
+<Card title="Validate Active Organization" icon="building">
+  When working with organizations, always check if `session.session.activeOrganizationId` exists before performing organization-scoped operations.
+</Card>
+
+<Card title="Use Type Assertions" icon="code">
+  TypeScript may not know if a session is guaranteed to exist. Use type assertions or guards when you know authentication is required:
+  
+  ```typescript
+  @Get('protected')
+  async protectedRoute(@Session() session: UserSession) {
+    // AuthGuard ensures session exists here
+    // No need to check for null
+    return { userId: session.user.id };
+  }
+  ```
+</Card>
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="AuthGuard" icon="shield" href="/core/auth-guard">
+    Learn how the guard retrieves and validates sessions
+  </Card>
+  <Card title="AuthService" icon="server" href="/core/auth-service">
+    Manage sessions programmatically with the AuthService
+  </Card>
+  <Card title="Decorators" icon="at" href="/authentication/decorators">
+    View all available session-related decorators
+  </Card>
+  <Card title="Better Auth Sessions" icon="book" href="https://www.better-auth.com/docs/concepts/session">
+    Better Auth session documentation
+  </Card>
+</CardGroup>

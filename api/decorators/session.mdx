@@ -1,0 +1,143 @@
+---
+title: "@Session()"
+description: "Parameter decorator to access the user session"
+---
+
+## Overview
+
+The `@Session()` decorator extracts the user session from the request, providing access to authenticated user data.
+
+## Import
+
+```typescript
+import { Session } from '@thallesp/nestjs-better-auth';
+```
+
+## Type Signature
+
+```typescript
+const Session: ReturnType<typeof createParamDecorator>
+```
+
+## Implementation
+
+From [src/decorators.ts:154-160](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L154-L160):
+
+```typescript src/decorators.ts lines
+export const Session: ReturnType<typeof createParamDecorator> =
+  createParamDecorator(
+    async (_data: unknown, context: ExecutionContext): Promise<unknown> => {
+      const request = await getRequestFromContext(context);
+      return request.session;
+    },
+  );
+```
+
+## Returns
+
+<ResponseField name="session" type="UserSession | null">
+  The user session object, or `null` if using `@OptionalAuth()`
+</ResponseField>
+
+## Usage
+
+### Basic Usage
+
+```typescript user.controller.ts
+import { Controller, Get } from '@nestjs/common';
+import { Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('users')
+export class UserController {
+  @Get('me')
+  async getProfile(@Session() session: UserSession) {
+    return {
+      userId: session.user.id,
+      email: session.user.email,
+      name: session.user.name,
+    };
+  }
+}
+```
+
+### With Optional Auth
+
+```typescript
+import { Controller, Get } from '@nestjs/common';
+import { Session, UserSession, OptionalAuth } from '@thallesp/nestjs-better-auth';
+
+@Controller('posts')
+export class PostsController {
+  @Get()
+  @OptionalAuth()
+  async listPosts(@Session() session: UserSession | null) {
+    if (session) {
+      // Return user-specific posts
+      return this.getPostsForUser(session.user.id);
+    }
+    // Return public posts
+    return this.getPublicPosts();
+  }
+}
+```
+
+### In GraphQL Resolvers
+
+```typescript user.resolver.ts
+import { Query, Resolver } from '@nestjs/graphql';
+import { Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Resolver()
+export class UserResolver {
+  @Query(() => User)
+  async me(@Session() session: UserSession) {
+    return session.user;
+  }
+}
+```
+
+### In WebSocket Gateways
+
+```typescript chat.gateway.ts
+import { WebSocketGateway, SubscribeMessage, MessageBody } from '@nestjs/websockets';
+import { UseGuards } from '@nestjs/common';
+import { Session, UserSession, AuthGuard } from '@thallesp/nestjs-better-auth';
+
+@WebSocketGateway()
+@UseGuards(AuthGuard)
+export class ChatGateway {
+  @SubscribeMessage('send-message')
+  handleMessage(
+    @Session() session: UserSession,
+    @MessageBody() message: string,
+  ) {
+    return {
+      userId: session.user.id,
+      message,
+    };
+  }
+}
+```
+
+## Context Support
+
+The decorator works across all execution contexts:
+
+- ✅ HTTP controllers
+- ✅ GraphQL resolvers
+- ✅ WebSocket gateways
+- ✅ RPC handlers
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="UserSession Type" icon="code" href="/api/types">
+    Session type definition
+  </Card>
+  <Card title="Session Management" icon="user" href="/core/session-management">
+    Working with sessions
+  </Card>
+  <Card title="OptionalAuth" icon="unlock" href="/api/decorators/optional-auth">
+    Make authentication optional
+  </Card>
+</CardGroup>

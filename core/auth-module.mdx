@@ -1,0 +1,476 @@
+---
+title: 'AuthModule'
+description: 'The core NestJS module that integrates Better Auth with your application'
+icon: 'cube'
+---
+
+## Overview
+
+The `AuthModule` is the main entry point for integrating Better Auth into your NestJS application. It handles authentication middleware, route protection, CORS configuration, body parsing, and lifecycle management.
+
+<Info>
+  The `AuthModule` is a **configurable module** that extends NestJS's `ConfigurableModuleClass`, providing both synchronous (`forRoot`) and asynchronous (`forRootAsync`) configuration methods.
+</Info>
+
+## Module Responsibilities
+
+The `AuthModule` manages several critical aspects of authentication:
+
+<CardGroup cols={2}>
+  <Card title="Middleware Setup" icon="gears">
+    Configures Better Auth middleware to handle authentication routes and requests
+  </Card>
+  <Card title="Body Parsing" icon="file-code">
+    Manages body parser configuration for both auth routes and application routes
+  </Card>
+  <Card title="CORS Handling" icon="globe">
+    Automatically configures CORS for Better Auth routes based on `trustedOrigins`
+  </Card>
+  <Card title="Hook Integration" icon="webhook">
+    Discovers and registers hook providers for before/after authentication events
+  </Card>
+</CardGroup>
+
+## Basic Configuration
+
+### Synchronous Configuration
+
+Use `forRoot()` for static configuration with a pre-configured Better Auth instance:
+
+<CodeGroup>
+```typescript app.module.ts
+import { Module } from '@nestjs/common';
+import { AuthModule } from '@thallesp/nestjs-better-auth';
+import { auth } from './auth';
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      bodyParser: {
+        json: { limit: '2mb' },
+        urlencoded: { limit: '2mb', extended: true },
+        rawBody: true,
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+```typescript auth.ts
+import { betterAuth } from 'better-auth';
+import { Pool } from 'pg';
+
+export const auth = betterAuth({
+  database: new Pool({
+    connectionString: process.env.DATABASE_URL,
+  }),
+  emailAndPassword: {
+    enabled: true,
+  },
+  trustedOrigins: ['http://localhost:3000'],
+});
+```
+
+```typescript main.ts
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, {
+    // Disable built-in body parser
+    bodyParser: false,
+  });
+  await app.listen(3333);
+}
+bootstrap();
+```
+</CodeGroup>
+
+<Warning>
+  You **must** disable NestJS's built-in body parser by setting `bodyParser: false` in `NestFactory.create()`. The AuthModule will re-add body parsers for non-auth routes.
+</Warning>
+
+### Asynchronous Configuration
+
+Use `forRootAsync()` when you need to inject dependencies or load configuration asynchronously:
+
+```typescript app.module.ts
+import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { AuthModule } from '@thallesp/nestjs-better-auth';
+import { betterAuth } from 'better-auth';
+import { Pool } from 'pg';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot(),
+    AuthModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        auth: betterAuth({
+          database: new Pool({
+            connectionString: config.get('DATABASE_URL'),
+          }),
+          emailAndPassword: { enabled: true },
+          trustedOrigins: config.get('TRUSTED_ORIGINS')?.split(',') || [],
+        }),
+      }),
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+## Configuration Options
+
+The `AuthModule` accepts the following options:
+
+<ParamField path="auth" type="Auth" required>
+  Your Better Auth instance created with `betterAuth()`
+</ParamField>
+
+<ParamField path="bodyParser" type="AuthModuleBodyParserOptions">
+  Configure body parsers that are re-added after disabling NestJS's built-in parser
+  
+  <ParamField path="bodyParser.json" type="JsonBodyParserOptions & { enabled?: boolean }">
+    JSON body parser configuration. Accepts all `body-parser` JSON options plus `enabled` flag.
+    
+    ```typescript
+    json: {
+      enabled: true,
+      limit: '2mb',
+      strict: true,
+    }
+    ```
+  </ParamField>
+  
+  <ParamField path="bodyParser.urlencoded" type="UrlencodedBodyParserOptions & { enabled?: boolean }">
+    URL-encoded body parser configuration. Accepts all `body-parser` urlencoded options plus `enabled` flag.
+    
+    ```typescript
+    urlencoded: {
+      enabled: true,
+      extended: true,
+      limit: '2mb',
+    }
+    ```
+  </ParamField>
+  
+  <ParamField path="bodyParser.rawBody" type="boolean" default="false">
+    When `true`, attaches the raw request buffer to `req.rawBody`. Useful for webhook signature verification.
+    
+    <Note>
+      Since this library disables NestJS's built-in body parser, NestJS's `rawBody: true` option in `NestFactory.create()` has no effect. Use this option instead.
+    </Note>
+  </ParamField>
+</ParamField>
+
+<ParamField path="disableTrustedOriginsCors" type="boolean" default="false">
+  When `true`, disables automatic CORS configuration for Better Auth routes. Use this if you want to fully manage CORS yourself.
+</ParamField>
+
+<ParamField path="disableGlobalAuthGuard" type="boolean" default="false">
+  When `true`, does not register `AuthGuard` as a global guard. Use this if you prefer to apply guards manually.
+</ParamField>
+
+<ParamField path="disableControllers" type="boolean" default="false">
+  When `true`, does not register any controllers. Use this if you want to handle routes manually.
+</ParamField>
+
+<ParamField path="middleware" type="(req, res, next) => void">
+  Optional middleware function that wraps the Better Auth handler. Useful for integrating with request-scoped libraries.
+  
+  ```typescript
+  import { RequestContext } from '@mikro-orm/core';
+  
+  AuthModule.forRoot({
+    auth,
+    middleware: (req, res, next) => {
+      RequestContext.create(orm.em, next);
+    },
+  })
+  ```
+</ParamField>
+
+<ParamField path="disableBodyParser" type="boolean" default="false" deprecated>
+  **Deprecated:** Use `bodyParser.json.enabled` and `bodyParser.urlencoded.enabled` instead.
+</ParamField>
+
+<ParamField path="enableRawBodyParser" type="boolean" default="false" deprecated>
+  **Deprecated:** Use `bodyParser.rawBody` instead.
+</ParamField>
+
+## How It Works
+
+### Module Initialization Flow
+
+<Steps>
+  <Step title="Module Construction">
+    The module extracts the `basePath` from your Better Auth configuration (default: `/api/auth`) and excludes it from the global prefix to ensure auth routes work correctly.
+    
+    ```typescript auth-module.ts:82-93
+    this.basePath = normalizePath(
+      this.options.auth.options.basePath ?? "/api/auth",
+    );
+    
+    // Add exclusion to global prefix for Better Auth routes
+    const globalPrefixOptions = this.applicationConfig.getGlobalPrefixOptions();
+    this.applicationConfig.setGlobalPrefixOptions({
+      exclude: [
+        ...(globalPrefixOptions.exclude ?? []),
+        ...mapToExcludeRoute([this.basePath, `${this.basePath}/*path`]),
+      ],
+    });
+    ```
+  </Step>
+  
+  <Step title="Hook Discovery">
+    During `onModuleInit()`, the module discovers providers decorated with `@Hook()` and registers their `@BeforeHook()` and `@AfterHook()` methods.
+    
+    ```typescript auth-module.ts:96-123
+    onModuleInit(): void {
+      const providers = this.discoveryService
+        .getProviders()
+        .filter(
+          ({ metatype }) => metatype && Reflect.getMetadata(HOOK_KEY, metatype),
+        );
+      
+      const hasHookProviders = providers.length > 0;
+      const hooksConfigured =
+        typeof this.options.auth?.options?.hooks === "object";
+      
+      if (hasHookProviders && !hooksConfigured)
+        throw new Error(
+          "Detected @Hook providers but Better Auth 'hooks' are not configured. Add 'hooks: {}' to your betterAuth(...) options.",
+        );
+      
+      if (!hooksConfigured) return;
+      
+      for (const provider of providers) {
+        const providerPrototype = Object.getPrototypeOf(provider.instance);
+        const methods = this.metadataScanner.getAllMethodNames(providerPrototype);
+        
+        for (const method of methods) {
+          const providerMethod = providerPrototype[method];
+          this.setupHooks(providerMethod, provider.instance);
+        }
+      }
+    }
+    ```
+  </Step>
+  
+  <Step title="CORS Configuration">
+    If `trustedOrigins` is configured and not disabled, the module applies CORS headers to Better Auth routes.
+    
+    ```typescript auth-module.ts:133-167
+    const trustedOrigins = this.options.auth.options.trustedOrigins;
+    const isNotFunctionBased = trustedOrigins && Array.isArray(trustedOrigins);
+    
+    if (!this.options.disableTrustedOriginsCors && isNotFunctionBased) {
+      if (adapterType === "fastify") {
+        const fastifyInstance = this.adapter.httpAdapter.getInstance();
+        const hasFastifyCorsRegistered =
+          fastifyInstance?.hasRequestDecorator?.("corsPreflightEnabled") ??
+          false;
+        
+        if (hasFastifyCorsRegistered) {
+          this.logger.warn(
+            "Detected an existing @fastify/cors registration. Skipping automatic Fastify CORS registration..."
+          );
+        } else {
+          this.adapter.httpAdapter.enableCors({
+            origin: trustedOrigins,
+            methods: ["GET", "POST", "PUT", "DELETE"],
+            credentials: true,
+          });
+        }
+      } else {
+        this.adapter.httpAdapter.enableCors({
+          origin: trustedOrigins,
+          methods: ["GET", "POST", "PUT", "DELETE"],
+          credentials: true,
+        });
+      }
+    }
+    ```
+  </Step>
+  
+  <Step title="Body Parser Setup">
+    The module configures body parsers based on the HTTP adapter (Express or Fastify) and your configuration.
+    
+    ```typescript auth-module.ts:181-194
+    if (adapterType !== "fastify") {
+      consumer
+        .apply(
+          SkipBodyParsingMiddleware({
+            basePath: this.basePath,
+            bodyParser: bodyParserOptions,
+          }),
+        )
+        .forRoutes("*path");
+    }
+    
+    if (adapterType === "fastify") {
+      configureFastifyBodyParser(this.adapter.httpAdapter, bodyParserOptions);
+    }
+    ```
+  </Step>
+  
+  <Step title="Better Auth Middleware">
+    Finally, the module sets up the Better Auth middleware to handle authentication routes.
+    
+    ```typescript auth-module.ts:196-226
+    const handler = toNodeHandler(this.options.auth);
+    this.adapter.httpAdapter.use(
+      (req: Request, res: Response, next: () => void) => {
+        if (!matchesBasePath(req, this.basePath)) {
+          next();
+          return;
+        }
+        
+        const nodeReq = getNodeRequest(req);
+        const nodeRes = getNodeResponse(res);
+        
+        if (this.options.middleware) {
+          return this.options.middleware(req, res, () =>
+            handler(nodeReq, nodeRes),
+          );
+        }
+        return handler(nodeReq, nodeRes);
+      },
+    );
+    this.logger.log(`AuthModule initialized BetterAuth on '${this.basePath}'`);
+    ```
+  </Step>
+</Steps>
+
+## Advanced Usage
+
+### Custom Base Path
+
+Configure a custom base path for authentication routes:
+
+```typescript auth.ts
+export const auth = betterAuth({
+  basePath: '/auth', // Custom base path
+  // ... other options
+});
+```
+
+The `AuthModule` automatically detects this and configures routes accordingly.
+
+### Fastify Support
+
+The module fully supports both Express and Fastify adapters:
+
+```typescript main.ts
+import { NestFactory } from '@nestjs/core';
+import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
+import { AppModule } from './app.module';
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter(),
+    { bodyParser: false },
+  );
+  await app.listen(3333);
+}
+bootstrap();
+```
+
+<Info>
+  On Fastify, the module uses the optional peer dependency `qs` for nested URL-encoded parsing when `bodyParser.urlencoded.extended: true`. Install it with `npm install qs` if needed.
+</Info>
+
+### Disabling Global Guard
+
+If you prefer to manually apply guards:
+
+```typescript app.module.ts
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { AuthModule, AuthGuard } from '@thallesp/nestjs-better-auth';
+import { auth } from './auth';
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      disableGlobalAuthGuard: true,
+    }),
+  ],
+  providers: [
+    // Register guard manually with custom logic
+    {
+      provide: APP_GUARD,
+      useClass: AuthGuard,
+    },
+  ],
+})
+export class AppModule {}
+```
+
+### Webhook Integration
+
+For webhooks that require raw body access:
+
+```typescript app.module.ts
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    rawBody: true, // Enable req.rawBody
+  },
+})
+```
+
+```typescript webhook.controller.ts
+import { Controller, Post, Request } from '@nestjs/common';
+import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
+import type { Request as ExpressRequest } from 'express';
+import crypto from 'crypto';
+
+@Controller('webhooks')
+export class WebhookController {
+  @AllowAnonymous()
+  @Post('stripe')
+  async handleStripeWebhook(
+    @Request() req: ExpressRequest & { rawBody?: Buffer },
+  ) {
+    const signature = req.headers['stripe-signature'];
+    const rawBody = req.rawBody;
+    
+    // Verify webhook signature using raw body
+    const verified = crypto
+      .createHmac('sha256', process.env.STRIPE_WEBHOOK_SECRET)
+      .update(rawBody)
+      .digest('hex') === signature;
+    
+    if (!verified) {
+      throw new Error('Invalid signature');
+    }
+    
+    return { received: true };
+  }
+}
+```
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="AuthGuard" icon="shield" href="/core/auth-guard">
+    Learn about route protection and authentication checks
+  </Card>
+  <Card title="AuthService" icon="server" href="/core/auth-service">
+    Access Better Auth API endpoints in your services
+  </Card>
+  <Card title="Session Management" icon="key" href="/core/session-management">
+    Understand how sessions are managed and accessed
+  </Card>
+  <Card title="Hooks" icon="webhook" href="/advanced/hooks">
+    Create custom authentication lifecycle hooks
+  </Card>
+</CardGroup>

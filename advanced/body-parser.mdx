@@ -1,0 +1,358 @@
+---
+title: Body Parser Configuration
+description: Configure JSON and URL-encoded body parsing for your NestJS Better Auth application
+---
+
+NestJS Better Auth requires disabling NestJS's built-in body parser to allow Better Auth to handle raw request bodies for authentication routes. The library automatically re-adds body parsers for non-auth routes with configurable options.
+
+## Why Disable Body Parser?
+
+Better Auth needs access to the raw request body for certain authentication flows (like OAuth callbacks and webhook signature verification). By disabling NestJS's body parser and letting the library manage it selectively, you get:
+
+- Better Auth routes receive raw request bodies
+- All other routes get parsed bodies as expected
+- Full control over parser configuration
+- Support for raw body access when needed
+
+## Basic Setup
+
+<Steps>
+  <Step title="Disable NestJS Body Parser">
+    Disable the built-in body parser in your `main.ts`:
+
+    ```ts main.ts
+    import { NestFactory } from "@nestjs/core";
+    import { AppModule } from "./app.module";
+
+    async function bootstrap() {
+      const app = await NestFactory.create(AppModule, {
+        // Disable built-in body parser
+        bodyParser: false,
+      });
+      await app.listen(process.env.PORT ?? 3000);
+    }
+    bootstrap();
+    ```
+  </Step>
+
+  <Step title="Configure AuthModule">
+    The library re-adds body parsers with default configuration:
+
+    ```ts app.module.ts
+    import { Module } from "@nestjs/common";
+    import { AuthModule } from "@thallesp/nestjs-better-auth";
+    import { auth } from "./auth";
+
+    @Module({
+      imports: [
+        AuthModule.forRoot({
+          auth,
+          // Default: JSON and URL-encoded parsers enabled
+        }),
+      ],
+    })
+    export class AppModule {}
+    ```
+  </Step>
+</Steps>
+
+<Info>
+  The library automatically skips body parsing for Better Auth routes (default: `/api/auth/*`) and applies the configured parsers to all other routes.
+</Info>
+
+## Configuration Options
+
+### JSON Parser
+
+Configure the JSON body parser:
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: {
+      limit: "2mb",           // Maximum request body size
+      type: "application/json", // MIME type(s) to parse
+      strict: true,            // Only parse objects and arrays
+      enabled: true,           // Enable/disable JSON parsing
+    },
+  },
+})
+```
+
+<Accordion title="JSON Parser Options">
+  | Option | Type | Default | Description |
+  |--------|------|---------|-------------|
+  | `enabled` | `boolean` | `true` | Enable or disable JSON parsing |
+  | `limit` | `string \| number` | `"100kb"` | Maximum request body size |
+  | `type` | `string \| string[] \| function` | `"application/json"` | MIME type(s) to parse |
+  | `strict` | `boolean` | `true` | Only parse objects and arrays |
+  | `verify` | `function` | `undefined` | Function to verify/modify parsed body |
+</Accordion>
+
+### URL-Encoded Parser
+
+Configure the URL-encoded body parser:
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    urlencoded: {
+      limit: "2mb",                      // Maximum request body size
+      extended: true,                    // Use qs (true) or querystring (false)
+      type: "application/x-www-form-urlencoded", // MIME type(s) to parse
+      enabled: true,                     // Enable/disable URL-encoded parsing
+    },
+  },
+})
+```
+
+<Accordion title="URL-Encoded Parser Options">
+  | Option | Type | Default | Description |
+  |--------|------|---------|-------------|
+  | `enabled` | `boolean` | `true` | Enable or disable URL-encoded parsing |
+  | `limit` | `string \| number` | `"100kb"` | Maximum request body size |
+  | `extended` | `boolean` | `true` | Use `qs` library for nested objects |
+  | `type` | `string \| string[] \| function` | `"application/x-www-form-urlencoded"` | MIME type(s) to parse |
+  | `parameterLimit` | `number` | `1000` | Maximum number of parameters |
+</Accordion>
+
+<Note>
+  On Fastify with `extended: true`, install the optional peer dependency `qs` for nested URL-encoded parsing:
+  ```bash
+  npm install qs
+  ```
+</Note>
+
+## Raw Body Support
+
+Enable raw body support for webhook signature verification:
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: { limit: "2mb" },
+    urlencoded: { limit: "2mb", extended: true },
+    rawBody: true, // Enable req.rawBody
+  },
+})
+```
+
+<Warning>
+  Since NestJS's built-in body parser is disabled, the `rawBody: true` option in `NestFactory.create()` has **no effect**. Use `bodyParser.rawBody` in `AuthModule.forRoot()` instead.
+</Warning>
+
+Access the raw body in your controllers:
+
+```ts webhook.controller.ts
+import { Controller, Post, Request, Headers } from "@nestjs/common";
+import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
+import type { Request as ExpressRequest } from "express";
+
+@Controller("webhooks")
+export class WebhookController {
+  @AllowAnonymous()
+  @Post("stripe")
+  async handleStripeWebhook(
+    @Request() req: ExpressRequest & { rawBody?: Buffer },
+    @Headers("stripe-signature") signature: string,
+  ) {
+    // Verify signature using raw body
+    const event = this.stripe.webhooks.constructEvent(
+      req.rawBody, // Raw buffer available here
+      signature,
+      process.env.STRIPE_WEBHOOK_SECRET,
+    );
+
+    // Process webhook event
+    return { received: true };
+  }
+}
+```
+
+## Common Configurations
+
+<CodeGroup>
+```ts Default Configuration
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: { enabled: true },
+    urlencoded: { enabled: true, extended: true },
+    rawBody: false,
+  },
+})
+```
+
+```ts Larger Limits
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: { limit: "10mb" },
+    urlencoded: { limit: "10mb", extended: true },
+  },
+})
+```
+
+```ts JSON Only
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: { enabled: true },
+    urlencoded: { enabled: false }, // Disable URL-encoded
+  },
+})
+```
+
+```ts With Raw Body
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: { limit: "2mb" },
+    urlencoded: { limit: "2mb", extended: true },
+    rawBody: true, // For webhook verification
+  },
+})
+```
+</CodeGroup>
+
+## Disabling Parsers
+
+Disable specific parsers if not needed:
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: { enabled: true },
+    urlencoded: { enabled: false }, // Disable URL-encoded parsing
+  },
+})
+```
+
+Or disable both using the deprecated option:
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  disableBodyParser: true, // ⚠️ Deprecated: Use bodyParser.*.enabled instead
+})
+```
+
+<Warning>
+  The `disableBodyParser` option is deprecated. Use `bodyParser.json.enabled` and `bodyParser.urlencoded.enabled` for granular control.
+</Warning>
+
+## Custom MIME Types
+
+Parse custom MIME types:
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: {
+      type: ["application/json", "application/vnd.api+json"],
+    },
+  },
+})
+```
+
+## Fastify-Specific Behavior
+
+On Fastify, the body parser implementation differs slightly:
+
+<Info>
+  - Fastify uses native body parsing with `@fastify/formbody` for URL-encoded data
+  - The `extended: true` option requires the `qs` peer dependency
+  - JSON parsing uses Fastify's built-in content type parser
+</Info>
+
+## How It Works
+
+The library uses middleware to conditionally apply body parsing:
+
+```ts src/middlewares.ts
+// Simplified implementation
+export function SkipBodyParsingMiddleware(options) {
+  const { basePath = "/api/auth", bodyParser } = options;
+  
+  return (req, res, next) => {
+    // Skip parsing for Better Auth routes
+    if (matchesBasePath(req, basePath)) {
+      next();
+      return;
+    }
+    
+    // Apply JSON parser
+    if (bodyParser.json.enabled) {
+      jsonParser(req, res, () => {
+        // Then apply URL-encoded parser
+        if (bodyParser.urlencoded.enabled) {
+          urlencodedParser(req, res, next);
+        } else {
+          next();
+        }
+      });
+    } else if (bodyParser.urlencoded.enabled) {
+      urlencodedParser(req, res, next);
+    } else {
+      next();
+    }
+  };
+}
+```
+
+## Troubleshooting
+
+<Accordion title="req.body is undefined">
+  Ensure `bodyParser: false` is set in `NestFactory.create()` and check that the route is not under the Better Auth base path.
+</Accordion>
+
+<Accordion title="req.rawBody is undefined">
+  Set `bodyParser.rawBody: true` in `AuthModule.forRoot()`. The `rawBody: true` option in `NestFactory.create()` has no effect when the body parser is disabled.
+</Accordion>
+
+<Accordion title="Payload too large error">
+  Increase the `limit` in your body parser configuration:
+  ```ts
+  bodyParser: {
+    json: { limit: "10mb" },
+    urlencoded: { limit: "10mb" },
+  }
+  ```
+</Accordion>
+
+<Accordion title="Fastify nested forms not working">
+  Install the `qs` peer dependency:
+  ```bash
+  npm install qs
+  ```
+</Accordion>
+
+## Best Practices
+
+<Card title="Set Appropriate Limits" icon="gauge">
+  Configure limits based on your use case. APIs typically need smaller limits (1-2MB) while file upload endpoints may need larger limits.
+</Card>
+
+<Card title="Enable Raw Body Only When Needed" icon="bolt">
+  Raw body parsing adds overhead. Only enable it for routes that need signature verification.
+</Card>
+
+<Card title="Disable Unused Parsers" icon="toggle-off">
+  If your API only uses JSON, disable the URL-encoded parser to reduce attack surface.
+</Card>
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Module Configuration" icon="gear" href="/configuration/module-options">
+    View all module configuration options
+  </Card>
+  <Card title="Middleware" icon="layer-group" href="/advanced/middleware">
+    Learn about custom middleware integration
+  </Card>
+</CardGroup>

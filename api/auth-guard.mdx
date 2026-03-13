@@ -1,0 +1,151 @@
+---
+title: "AuthGuard"
+description: "Guard that validates authentication and authorization"
+---
+
+## Overview
+
+`AuthGuard` is a NestJS guard that validates authentication and enforces authorization rules across HTTP, GraphQL, and WebSocket contexts.
+
+## Import
+
+```typescript
+import { AuthGuard } from '@thallesp/nestjs-better-auth';
+```
+
+## Type Signature
+
+```typescript
+class AuthGuard implements CanActivate
+```
+
+## Method
+
+### canActivate()
+
+Validates if the current request is authenticated and authorized.
+
+```typescript
+async canActivate(context: ExecutionContext): Promise<boolean>
+```
+
+<ParamField path="context" type="ExecutionContext" required>
+  The execution context of the current request (HTTP, GraphQL, WebSocket, or RPC)
+</ParamField>
+
+<ResponseField name="returns" type="Promise<boolean>">
+  Returns `true` if the request is authorized, throws an exception otherwise
+</ResponseField>
+
+## Authentication Flow
+
+From [auth-guard.ts:127-224](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L127-L224):
+
+```typescript src/auth-guard.ts lines
+async canActivate(context: ExecutionContext): Promise<boolean> {
+  const request = await getRequestFromContext(context);
+  const session: UserSession | null = await this.options.auth.api.getSession({
+    headers: fromNodeHeaders(
+      request.headers || request?.handshake?.headers || [],
+    ),
+  });
+
+  request.session = session;
+  request.user = session?.user ?? null;
+
+  const isPublic = this.reflector.getAllAndOverride<boolean>('PUBLIC', [
+    context.getHandler(),
+    context.getClass(),
+  ]);
+
+  if (isPublic) return true;
+
+  const isOptional = this.reflector.getAllAndOverride<boolean>('OPTIONAL', [
+    context.getHandler(),
+    context.getClass(),
+  ]);
+
+  if (!session && isOptional) return true;
+
+  const ctxType = context.getType();
+  if (!session) throw await AuthContextErrorMap[ctxType].UNAUTHORIZED();
+
+  // Check @Roles(), @OrgRoles(), @UserHasPermission(), @MemberHasPermission()
+  // ...
+
+  return true;
+}
+```
+
+## Error Handling
+
+The guard throws context-appropriate exceptions:
+
+<ResponseField name="HTTP" type="UnauthorizedException | ForbiddenException">
+  Standard NestJS HTTP exceptions
+</ResponseField>
+
+<ResponseField name="GraphQL" type="UnauthorizedException | ForbiddenException">
+  GraphQL-compatible exceptions
+</ResponseField>
+
+<ResponseField name="WebSocket" type="WsException">
+  WebSocket exceptions (requires `@nestjs/websockets`)
+</ResponseField>
+
+<ResponseField name="RPC" type="Error">
+  Generic error for RPC contexts
+</ResponseField>
+
+## Usage
+
+### Global Guard (Default)
+
+By default, AuthGuard is registered globally:
+
+```typescript app.module.ts
+import { AuthModule } from '@thallesp/nestjs-better-auth';
+
+@Module({
+  imports: [
+    AuthModule.forRoot({ auth }), // Global guard enabled by default
+  ],
+})
+export class AppModule {}
+```
+
+### Manual Guard Usage
+
+If you disable the global guard:
+
+```typescript user.controller.ts
+import { Controller, Get, UseGuards } from '@nestjs/common';
+import { AuthGuard } from '@thallesp/nestjs-better-auth';
+
+@Controller('users')
+@UseGuards(AuthGuard)
+export class UserController {
+  @Get('me')
+  async getProfile() {
+    return { message: 'Protected route' };
+  }
+}
+```
+
+## Source Reference
+
+Implementation: [src/auth-guard.ts:112-470](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L112-L470)
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Route Protection" icon="shield" href="/authentication/route-protection">
+    Learn about route protection
+  </Card>
+  <Card title="Decorators" icon="at" href="/authentication/decorators">
+    Authentication and authorization decorators
+  </Card>
+  <Card title="UserSession Type" icon="user" href="/api/types">
+    Session type definition
+  </Card>
+</CardGroup>

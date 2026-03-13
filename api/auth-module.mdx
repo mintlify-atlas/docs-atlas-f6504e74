@@ -1,0 +1,148 @@
+---
+title: "AuthModule"
+description: "The main module that integrates Better Auth with NestJS"
+---
+
+## Overview
+
+`AuthModule` is the core module that integrates Better Auth into your NestJS application. It provides authentication middleware, global guards, and dependency injection support.
+
+## Import
+
+```typescript
+import { AuthModule } from '@thallesp/nestjs-better-auth';
+```
+
+## Methods
+
+### forRoot()
+
+Configures the AuthModule synchronously.
+
+```typescript
+static forRoot(options: AuthModuleOptions): DynamicModule
+```
+
+<ParamField path="options" type="AuthModuleOptions" required>
+  Configuration options for the AuthModule
+  
+  <Expandable title="properties">
+    <ParamField path="auth" type="Auth" required>
+      Your Better Auth instance
+    </ParamField>
+    
+    <ParamField path="disableTrustedOriginsCors" type="boolean">
+      Disable automatic CORS configuration. Default: `false`
+    </ParamField>
+    
+    <ParamField path="bodyParser" type="AuthModuleBodyParserOptions">
+      Configure body parser options
+    </ParamField>
+    
+    <ParamField path="disableGlobalAuthGuard" type="boolean">
+      Disable the global AuthGuard. Default: `false`
+    </ParamField>
+    
+    <ParamField path="disableControllers" type="boolean">
+      Disable automatic controller registration. Default: `false`
+    </ParamField>
+    
+    <ParamField path="middleware" type="(req, res, next) => void">
+      Custom middleware function to wrap the Better Auth handler
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+#### Example
+
+```typescript app.module.ts
+import { Module } from '@nestjs/common';
+import { AuthModule } from '@thallesp/nestjs-better-auth';
+import { auth } from './auth';
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      bodyParser: {
+        json: { limit: '2mb' },
+        urlencoded: { limit: '2mb', extended: true },
+        rawBody: true,
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+### forRootAsync()
+
+Configures the AuthModule asynchronously.
+
+```typescript
+static forRootAsync(options: AsyncAuthModuleOptions): DynamicModule
+```
+
+<ParamField path="options" type="AsyncAuthModuleOptions" required>
+  Async configuration options
+  
+  <Expandable title="properties">
+    <ParamField path="imports" type="Module[]">
+      Modules to import
+    </ParamField>
+    
+    <ParamField path="useFactory" type="(...args) => AuthModuleOptions | Promise<AuthModuleOptions>" required>
+      Factory function that returns configuration
+    </ParamField>
+    
+    <ParamField path="inject" type="any[]">
+      Dependencies to inject into the factory function
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+#### Example
+
+```typescript app.module.ts
+import { Module } from '@nestjs/common';
+import { AuthModule } from '@thallesp/nestjs-better-auth';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { auth } from './auth';
+
+@Module({
+  imports: [
+    AuthModule.forRootAsync({
+      imports: [ConfigModule],
+      useFactory: (config: ConfigService) => ({
+        auth,
+        bodyParser: {
+          json: { limit: config.get('MAX_JSON_SIZE') },
+        },
+      }),
+      inject: [ConfigService],
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+## Source Reference
+
+Implementation: [src/auth-module.ts](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-module.ts)
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="AuthService" icon="code" href="/api/auth-service">
+    Access Better Auth API endpoints
+  </Card>
+  <Card title="AuthGuard" icon="shield" href="/api/auth-guard">
+    Authentication guard implementation
+  </Card>
+  <Card title="Module Options" icon="gear" href="/configuration/module-options">
+    Detailed configuration guide
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Get started with AuthModule
+  </Card>
+</CardGroup>

@@ -1,0 +1,177 @@
+---
+title: Installation
+description: Install and configure NestJS Better Auth in your NestJS application
+---
+
+## Install the Package
+
+Install `@thallesp/nestjs-better-auth` in your NestJS project using your preferred package manager:
+
+<CodeGroup>
+
+```bash npm
+npm install @thallesp/nestjs-better-auth
+```
+
+```bash yarn
+yarn add @thallesp/nestjs-better-auth
+```
+
+```bash pnpm
+pnpm add @thallesp/nestjs-better-auth
+```
+
+```bash bun
+bun add @thallesp/nestjs-better-auth
+```
+
+</CodeGroup>
+
+## Prerequisites
+
+<Warning>
+  **Important:** This library requires Better Auth >= 1.5.0. Older versions are deprecated and unsupported.
+</Warning>
+
+Before installing this library, ensure you have:
+
+### 1. Better Auth Installed
+
+If you haven't installed Better Auth yet, install it first:
+
+<CodeGroup>
+
+```bash npm
+npm install better-auth
+```
+
+```bash yarn
+yarn add better-auth
+```
+
+```bash pnpm
+pnpm add better-auth
+```
+
+```bash bun
+bun add better-auth
+```
+
+</CodeGroup>
+
+### 2. Better Auth Configured
+
+Create a Better Auth instance in your project. This is typically done in a separate file:
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth";
+import { bearer } from "better-auth/plugins/bearer";
+
+export const auth = betterAuth({
+  basePath: "/api/auth",
+  database: {
+    // Your database configuration
+    // See: https://www.better-auth.com/docs/installation
+  },
+  emailAndPassword: {
+    enabled: true,
+  },
+  plugins: [
+    bearer(), // For Bearer token authentication
+  ],
+});
+```
+
+<Info>
+  For detailed Better Auth configuration, see the [Better Auth installation guide](https://www.better-auth.com/docs/installation).
+</Info>
+
+## Peer Dependencies
+
+The library requires the following peer dependencies:
+
+- `@nestjs/common` >= 11.1.6
+- `@nestjs/core` >= 11.1.6
+- `better-auth` >= 1.5.0 (< 2.0.0)
+- `express` >= 5.1.0
+- `typescript` >= 5.9.2
+
+### Optional Dependencies
+
+Depending on your use case, you may need:
+
+<Tabs>
+  <Tab title="GraphQL Support">
+    If you're using GraphQL with NestJS:
+    
+    ```bash
+    npm install @nestjs/graphql graphql
+    ```
+  </Tab>
+  
+  <Tab title="WebSocket Support">
+    If you're using WebSockets:
+    
+    ```bash
+    npm install @nestjs/websockets socket.io
+    ```
+  </Tab>
+  
+  <Tab title="Fastify Adapter">
+    If you're using Fastify instead of Express:
+    
+    ```bash
+    npm install @nestjs/platform-fastify fastify
+    ```
+    
+    For URL-encoded form parsing with Fastify:
+    
+    ```bash
+    npm install qs
+    ```
+  </Tab>
+</Tabs>
+
+## System Requirements
+
+- **Node.js**: >= 22.22.1
+- **NestJS**: >= 11.1.6
+- **Better Auth**: >= 1.5.0
+
+<Note>
+  The library uses ESM (ES Modules) format. Ensure your project is configured to support ESM imports.
+</Note>
+
+## Version Compatibility
+
+This library follows semantic versioning and is compatible with:
+
+| Package | Version Range |
+|---------|---------------|
+| `@thallesp/nestjs-better-auth` | 2.5.x |
+| `better-auth` | >= 1.5.0 < 2.0.0 |
+| `@nestjs/common` | >= 11.1.6 |
+| `@nestjs/core` | >= 11.1.6 |
+
+## Verify Installation
+
+You can verify the installation by checking the package in your `package.json`:
+
+```json title="package.json"
+{
+  "dependencies": {
+    "@thallesp/nestjs-better-auth": "^2.5.1",
+    "better-auth": "^1.5.0",
+    "@nestjs/common": "^11.1.6",
+    "@nestjs/core": "^11.1.6"
+  }
+}
+```
+
+## Next Steps
+
+Now that you've installed the library, proceed to the Quick Start guide to configure it in your NestJS application:
+
+<Card title="Quick Start" icon="rocket" href="/quickstart">
+  Get up and running in minutes with a working authentication setup
+</Card>

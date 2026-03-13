@@ -1,0 +1,291 @@
+---
+title: Role-Based Access Control
+description: Protect routes with user-level roles using the @Roles decorator
+---
+
+## Overview
+
+The `@Roles()` decorator provides system-level role-based access control by checking the `user.role` field from Better Auth's [admin plugin](https://www.better-auth.com/docs/plugins/admin). This is designed for protecting system-wide admin routes and features.
+
+<Warning>
+  The `@Roles()` decorator is **intentionally separate** from organization roles to prevent privilege escalation. It only checks `user.role` and does **not** check organization member roles. This ensures an organization admin cannot bypass system-level admin protection.
+</Warning>
+
+## Prerequisites
+
+Before using role-based access control, ensure you have:
+
+- Better Auth configured with the [admin plugin](https://www.better-auth.com/docs/plugins/admin)
+- User roles defined in your Better Auth configuration
+- The `AuthModule` imported in your application
+
+## Basic Usage
+
+Protect individual routes by applying the `@Roles()` decorator to controller methods:
+
+```ts title="admin.controller.ts"
+import { Controller, Get } from "@nestjs/common";
+import { Roles } from "@thallesp/nestjs-better-auth";
+
+@Controller("admin")
+export class AdminController {
+  @Roles(["admin"])
+  @Get("dashboard")
+  async adminDashboard() {
+    // Only users with user.role = 'admin' can access
+    // Organization admins CANNOT access this route
+    return { message: "System admin dashboard" };
+  }
+}
+```
+
+## Controller-Level Protection
+
+Apply the decorator at the controller level to protect all routes within:
+
+```ts title="admin.controller.ts"
+import { Controller, Get, Post } from "@nestjs/common";
+import { Roles } from "@thallesp/nestjs-better-auth";
+
+@Roles(["admin"])
+@Controller("admin")
+export class AdminController {
+  // All routes require user.role = 'admin'
+  
+  @Get("users")
+  async listUsers() {
+    return { message: "List all users" };
+  }
+  
+  @Post("users/:id/ban")
+  async banUser() {
+    return { message: "User banned" };
+  }
+}
+```
+
+## Multiple Roles
+
+Allow access to users with any of the specified roles:
+
+```ts title="moderator.controller.ts"
+import { Controller, Get } from "@nestjs/common";
+import { Roles } from "@thallesp/nestjs-better-auth";
+
+@Controller("moderation")
+export class ModerationController {
+  @Roles(["admin", "moderator"])
+  @Get("reports")
+  async viewReports() {
+    // Users with either 'admin' or 'moderator' role can access
+    return { reports: [] };
+  }
+}
+```
+
+## Accessing User Information
+
+Combine `@Roles()` with the `@Session()` decorator to access authenticated user data:
+
+```ts title="admin.controller.ts"
+import { Controller, Get } from "@nestjs/common";
+import { Roles, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("admin")
+export class AdminController {
+  @Roles(["admin"])
+  @Get("profile")
+  async getAdminProfile(@Session() session: UserSession) {
+    return {
+      userId: session.user.id,
+      email: session.user.email,
+      role: session.user.role,
+    };
+  }
+}
+```
+
+## How It Works
+
+The `@Roles()` decorator is implemented in the `AuthGuard` which:
+
+1. **Extracts the session** from the request headers
+2. **Checks the `user.role` field** against the required roles
+3. **Supports multiple formats**: The role can be a string or array of roles
+4. **Throws 403 Forbidden** if the user doesn't have the required role
+
+<CodeGroup>
+```ts title="decorators.ts"
+export const Roles = (roles: string[]): CustomDecorator =>
+  SetMetadata("ROLES", roles);
+```
+
+```ts title="auth-guard.ts"
+// Check @Roles() - user.role only (admin plugin)
+const requiredRoles = this.reflector.getAllAndOverride<string[]>("ROLES", [
+  context.getHandler(),
+  context.getClass(),
+]);
+
+if (requiredRoles && requiredRoles.length > 0) {
+  const hasRole = this.checkUserRole(session, requiredRoles);
+  if (!hasRole) throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+}
+```
+
+```ts title="auth-guard.ts"
+private checkUserRole(
+  session: UserSession,
+  requiredRoles: string[],
+): boolean {
+  return this.matchesRequiredRole(session.user.role, requiredRoles);
+}
+
+private matchesRequiredRole(
+  role: string | string[] | undefined,
+  requiredRoles: string[],
+): boolean {
+  if (!role) return false;
+
+  if (Array.isArray(role)) {
+    return role.some((r) => requiredRoles.includes(r));
+  }
+
+  if (typeof role === "string") {
+    return role.split(",").some((r) => requiredRoles.includes(r.trim()));
+  }
+
+  return false;
+}
+```
+</CodeGroup>
+
+## Role vs Organization Role
+
+<CardGroup cols={2}>
+  <Card title="@Roles()" icon="shield">
+    - Checks `user.role` field only
+    - System-level admin protection
+    - Requires admin plugin
+    - No organization context needed
+  </Card>
+  
+  <Card title="@OrgRoles()" icon="users">
+    - Checks organization member role
+    - Organization-scoped protection
+    - Requires organization plugin
+    - Needs active organization in session
+  </Card>
+</CardGroup>
+
+<Note>
+  Use `@Roles()` for system-wide administrative functions (e.g., managing all users, global settings). Use `@OrgRoles()` for organization-specific features (e.g., org settings, member management).
+</Note>
+
+## Error Responses
+
+When authorization fails, the guard throws appropriate exceptions:
+
+<CodeGroup>
+```json title="401 Unauthorized - No Session"
+{
+  "code": "UNAUTHORIZED",
+  "message": "Unauthorized"
+}
+```
+
+```json title="403 Forbidden - Insufficient Role"
+{
+  "code": "FORBIDDEN",
+  "message": "Insufficient permissions"
+}
+```
+</CodeGroup>
+
+## Best Practices
+
+<Steps>
+  <Step title="Use descriptive role names">
+    Define clear role names that reflect their purpose (e.g., `admin`, `moderator`, `support`).
+  </Step>
+  
+  <Step title="Apply at the appropriate level">
+    Use controller-level decorators for entire admin sections, and method-level for specific actions.
+  </Step>
+  
+  <Step title="Combine with other guards">
+    You can combine `@Roles()` with other NestJS guards for additional validation.
+  </Step>
+  
+  <Step title="Document role requirements">
+    Clearly document which roles are required for specific features in your API documentation.
+  </Step>
+</Steps>
+
+## Examples
+
+### Admin-Only Routes
+
+```ts title="admin.controller.ts"
+import { Controller, Get, Post, Delete, Param } from "@nestjs/common";
+import { Roles } from "@thallesp/nestjs-better-auth";
+
+@Roles(["admin"])
+@Controller("admin")
+export class AdminController {
+  @Get("users")
+  async getAllUsers() {
+    // Only admins can view all users
+    return { users: [] };
+  }
+  
+  @Delete("users/:id")
+  async deleteUser(@Param("id") id: string) {
+    // Only admins can delete users
+    return { message: `User ${id} deleted` };
+  }
+}
+```
+
+### Mixed Access Levels
+
+```ts title="content.controller.ts"
+import { Controller, Get, Post, Put, Delete } from "@nestjs/common";
+import { Roles, AllowAnonymous } from "@thallesp/nestjs-better-auth";
+
+@Controller("content")
+export class ContentController {
+  @AllowAnonymous()
+  @Get()
+  async listContent() {
+    // Public access - anyone can view
+    return { content: [] };
+  }
+  
+  @Roles(["editor", "admin"])
+  @Post()
+  async createContent() {
+    // Editors and admins can create
+    return { message: "Content created" };
+  }
+  
+  @Roles(["admin"])
+  @Delete(":id")
+  async deleteContent() {
+    // Only admins can delete
+    return { message: "Content deleted" };
+  }
+}
+```
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Organization Roles" icon="users" href="/authorization/organization-roles">
+    Learn about organization-level role checks with @OrgRoles()
+  </Card>
+  
+  <Card title="Permission-Based Access" icon="key" href="/authorization/permission-based-access">
+    Implement fine-grained permission checks with @UserHasPermission()
+  </Card>
+</CardGroup>

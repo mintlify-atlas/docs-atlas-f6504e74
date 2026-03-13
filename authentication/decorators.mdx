@@ -1,0 +1,601 @@
+---
+title: Decorators
+description: Comprehensive guide to all authentication and authorization decorators
+icon: at
+---
+
+## Overview
+
+NestJS Better Auth provides a rich set of decorators for authentication and authorization. These decorators work seamlessly across HTTP, GraphQL, and WebSocket contexts.
+
+<CardGroup cols={2}>
+  <Card title="Session Access" icon="user">
+    `@Session()` - Extract user session data
+  </Card>
+  <Card title="Route Control" icon="unlock">
+    `@AllowAnonymous()` and `@OptionalAuth()` - Control authentication requirements
+  </Card>
+  <Card title="Role-Based" icon="shield">
+    `@Roles()` and `@OrgRoles()` - System and organization-level roles
+  </Card>
+  <Card title="Permission-Based" icon="key">
+    `@UserHasPermission()` and `@MemberHasPermission()` - Fine-grained access control
+  </Card>
+</CardGroup>
+
+## Authentication Control
+
+### @AllowAnonymous()
+
+Allows unauthenticated (anonymous) access to a route or controller. When applied, the `AuthGuard` will not perform authentication checks.
+
+<CodeGroup>
+```typescript Implementation
+import { SetMetadata, createParamDecorator } from "@nestjs/common";
+import type { CustomDecorator } from "@nestjs/common";
+
+export const AllowAnonymous = (): CustomDecorator<string> =>
+  SetMetadata("PUBLIC", true);
+```
+
+```typescript Usage
+import { Controller, Get } from "@nestjs/common";
+import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+export class UserController {
+  @AllowAnonymous()
+  @Get("public")
+  async publicRoute() {
+    return { message: "This route is public" };
+  }
+}
+
+// Or as a class decorator
+@AllowAnonymous()
+@Controller("public")
+export class PublicController {
+  // All routes here are public
+}
+```
+</CodeGroup>
+
+<Note>
+  `@Public()` is a deprecated alias for `@AllowAnonymous()`. Use `@AllowAnonymous()` in new code.
+</Note>
+
+### @OptionalAuth()
+
+Marks a route or controller as having optional authentication. The guard allows the request to proceed even if no session is present.
+
+<CodeGroup>
+```typescript Implementation
+import { SetMetadata } from "@nestjs/common";
+import type { CustomDecorator } from "@nestjs/common";
+
+export const OptionalAuth = (): CustomDecorator<string> =>
+  SetMetadata("OPTIONAL", true);
+```
+
+```typescript Usage
+import { Controller, Get } from "@nestjs/common";
+import { OptionalAuth, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("content")
+export class ContentController {
+  @OptionalAuth()
+  @Get("feed")
+  async getFeed(@Session() session: UserSession | null) {
+    return {
+      authenticated: !!session,
+      content: session ? "personalized" : "generic"
+    };
+  }
+}
+```
+</CodeGroup>
+
+<Tip>
+  Use `@OptionalAuth()` for routes that provide enhanced functionality for authenticated users but remain accessible to everyone.
+</Tip>
+
+## Role-Based Access Control
+
+### @Roles()
+
+Specifies the **user-level roles** required to access a route or controller. Checks **ONLY** the `user.role` field from Better Auth's [admin plugin](https://www.better-auth.com/docs/plugins/admin).
+
+<Warning>
+  `@Roles()` does **NOT** check organization member roles. This prevents privilege escalation where an organization admin might try to bypass system-level admin protection.
+</Warning>
+
+<CodeGroup>
+```typescript Implementation
+import { SetMetadata } from "@nestjs/common";
+import type { CustomDecorator } from "@nestjs/common";
+
+export const Roles = (roles: string[]): CustomDecorator =>
+  SetMetadata("ROLES", roles);
+```
+
+```typescript Usage
+import { Controller, Get } from "@nestjs/common";
+import { Roles } from "@thallesp/nestjs-better-auth";
+
+@Controller("admin")
+export class AdminController {
+  @Roles(["admin"])
+  @Get("dashboard")
+  async adminDashboard() {
+    // Only users with user.role = 'admin' can access
+    return { message: "System admin dashboard" };
+  }
+
+  @Roles(["admin", "moderator"])
+  @Get("moderation")
+  async moderationPanel() {
+    // Users with either 'admin' or 'moderator' role can access
+    return { message: "Moderation panel" };
+  }
+}
+```
+
+```typescript Guard Logic
+private checkUserRole(
+  session: UserSession,
+  requiredRoles: string[],
+): boolean {
+  return this.matchesRequiredRole(session.user.role, requiredRoles);
+}
+
+private matchesRequiredRole(
+  role: string | string[] | undefined,
+  requiredRoles: string[],
+): boolean {
+  if (!role) return false;
+
+  if (Array.isArray(role)) {
+    return role.some((r) => requiredRoles.includes(r));
+  }
+
+  if (typeof role === "string") {
+    return role.split(",").some((r) => requiredRoles.includes(r.trim()));
+  }
+
+  return false;
+}
+```
+</CodeGroup>
+
+### @OrgRoles()
+
+Specifies the **organization-level roles** required to access a route or controller. Checks **ONLY** the organization member role from Better Auth's [organization plugin](https://www.better-auth.com/docs/plugins/organization). Requires an active organization (`activeOrganizationId` in session).
+
+<CodeGroup>
+```typescript Implementation
+import { SetMetadata } from "@nestjs/common";
+import type { CustomDecorator } from "@nestjs/common";
+
+export const OrgRoles = (roles: string[]): CustomDecorator =>
+  SetMetadata("ORG_ROLES", roles);
+```
+
+```typescript Usage
+import { Controller, Get } from "@nestjs/common";
+import { OrgRoles, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("org")
+export class OrgController {
+  @OrgRoles(["owner"])
+  @Get("billing")
+  async getOrgBilling(@Session() session: UserSession) {
+    // Only org owners can access
+    return { orgId: session.session.activeOrganizationId };
+  }
+
+  @OrgRoles(["owner", "admin"])
+  @Get("settings")
+  async getOrgSettings() {
+    // Org owners and admins can access
+    return { message: "Organization settings" };
+  }
+
+  @OrgRoles(["member"])
+  @Get("info")
+  async getOrgInfo() {
+    // All org members can access
+    return { message: "Organization info" };
+  }
+}
+```
+
+```typescript Guard Logic
+private async checkOrgRole(
+  session: UserSession,
+  headers: Headers,
+  requiredRoles: string[],
+): Promise<boolean> {
+  const activeOrgId = session.session?.activeOrganizationId;
+  if (!activeOrgId) {
+    return false;
+  }
+
+  try {
+    const memberRole = await this.getMemberRoleInOrganization(headers);
+    return this.matchesRequiredRole(memberRole, requiredRoles);
+  } catch (error) {
+    console.error("Organization plugin error:", error);
+    return false;
+  }
+}
+```
+</CodeGroup>
+
+<Info>
+  Better Auth's organization plugin provides default roles: `owner`, `admin`, and `member`. The organization creator automatically gets the `owner` role. You can configure custom roles in your Better Auth setup.
+</Info>
+
+## Permission-Based Access Control
+
+### @UserHasPermission()
+
+Specifies the permissions required to access a route or controller. Checks user permissions using Better Auth's [access control system](https://www.better-auth.com/docs/plugins/admin/access-control).
+
+<Steps>
+  <Step title="Configure Access Control">
+    Set up access control in your Better Auth configuration:
+
+    ```typescript auth.ts
+    import { betterAuth } from "better-auth";
+    import { admin } from "better-auth/plugins/admin";
+    import { createAccessControl } from "better-auth/plugins/access";
+
+    const statement = {
+      project: ["create", "share", "update", "delete"],
+      sale: ["create", "read", "update", "delete"],
+    } as const;
+
+    const ac = createAccessControl(statement);
+
+    const editor = ac.newRole({
+      project: ["create", "update"],
+    });
+
+    const admin = ac.newRole({
+      project: ["create", "update", "delete"],
+      sale: ["create", "read", "update", "delete"],
+    });
+
+    export const auth = betterAuth({
+      plugins: [
+        admin({
+          ac,
+          roles: { editor, admin },
+        }),
+      ],
+    });
+    ```
+  </Step>
+
+  <Step title="Use in Controllers">
+    Apply the decorator to routes:
+
+    ```typescript project.controller.ts
+    import { Controller, Post } from "@nestjs/common";
+    import { UserHasPermission } from "@thallesp/nestjs-better-auth";
+
+    @Controller("projects")
+    export class ProjectController {
+      @UserHasPermission({ permission: { project: ["create", "update"] } })
+      @Post()
+      async createProject() {
+        return { message: "Project created" };
+      }
+
+      @UserHasPermission({ permission: { project: ["delete"] } })
+      @Post(":id/delete")
+      async deleteProject() {
+        return { message: "Project deleted" };
+      }
+
+      @UserHasPermission({
+        permissions: { project: ["create"], sale: ["create"] },
+      })
+      @Post("multi-resource")
+      async createMultiple() {
+        return { message: "Created across resources" };
+      }
+    }
+    ```
+  </Step>
+</Steps>
+
+<CodeGroup>
+```typescript Type Definition
+export type PermissionCheck = Record<string, string[]>;
+
+export interface UserHasPermissionOptions {
+  /**
+   * The user ID to check permissions for (optional, defaults to current user)
+   */
+  userId?: string;
+  /**
+   * The role to check permissions for (server-only, optional)
+   */
+  role?: string;
+  /**
+   * A single permission to check. Must use this, or permissions.
+   */
+  permission?: PermissionCheck;
+  /**
+   * Multiple permissions to check. Must use this, or permission.
+   */
+  permissions?: PermissionCheck;
+}
+```
+
+```typescript Implementation
+import { SetMetadata } from "@nestjs/common";
+import type { CustomDecorator } from "@nestjs/common";
+
+export const UserHasPermission = (
+  options: UserHasPermissionOptions,
+): CustomDecorator => {
+  if (!options.permission && !options.permissions) {
+    throw new Error(
+      "UserHasPermission: Either 'permission' or 'permissions' must be provided",
+    );
+  }
+  return SetMetadata("USER_HAS_PERMISSION", options);
+};
+```
+
+```typescript Examples
+// Single permission
+@UserHasPermission({ permission: { project: ["create", "update"] } })
+
+// Multiple resources
+@UserHasPermission({ permissions: { project: ["create"], sale: ["create"] } })
+
+// Check specific role (server-only)
+@UserHasPermission({ role: "admin", permission: { project: ["create"] } })
+
+// Check specific user
+@UserHasPermission({ userId: "user123", permission: { project: ["delete"] } })
+```
+</CodeGroup>
+
+### @MemberHasPermission()
+
+Specifies the organization member permissions required to access a route or controller. Checks organization member permissions using Better Auth's [organization plugin access control](https://www.better-auth.com/docs/plugins/organization/access-control). Requires an active organization.
+
+<CodeGroup>
+```typescript Implementation
+export interface MemberHasPermissionOptions {
+  /**
+   * The permissions to check. Must match the structure in your organization access control.
+   */
+  permissions: PermissionCheck;
+}
+
+export const MemberHasPermission = (
+  options: MemberHasPermissionOptions,
+): CustomDecorator => {
+  if (!options.permissions) {
+    throw new Error("MemberHasPermission: 'permissions' must be provided");
+  }
+  return SetMetadata("MEMBER_HAS_PERMISSION", options);
+};
+```
+
+```typescript Usage
+import { Controller, Post } from "@nestjs/common";
+import { MemberHasPermission, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("org/projects")
+export class OrgProjectController {
+  @MemberHasPermission({ permissions: { project: ["create", "update"] } })
+  @Post()
+  async createProject(@Session() session: UserSession) {
+    // Only org members with project permissions can access
+    return {
+      message: "Project created",
+      orgId: session.session.activeOrganizationId,
+    };
+  }
+
+  @MemberHasPermission({ permissions: { project: ["delete"] } })
+  @Post(":id/delete")
+  async deleteProject() {
+    return { message: "Project deleted" };
+  }
+}
+```
+
+```typescript Auth Configuration
+import { betterAuth } from "better-auth";
+import { organization } from "better-auth/plugins/organization";
+import { createAccessControl } from "better-auth/plugins/access";
+
+const statement = {
+  project: ["create", "share", "update", "delete"],
+  organization: ["update", "delete"],
+} as const;
+
+const ac = createAccessControl(statement);
+
+const editor = ac.newRole({
+  project: ["create", "update"],
+});
+
+const admin = ac.newRole({
+  project: ["create", "update", "delete"],
+  organization: ["update"],
+});
+
+export const auth = betterAuth({
+  plugins: [
+    organization({
+      ac,
+      roles: { editor, admin },
+    }),
+  ],
+});
+```
+</CodeGroup>
+
+<Warning>
+  `@MemberHasPermission()` requires an `activeOrganizationId` in the session. Without an active organization, the permission check will fail and return a 403 Forbidden error.
+</Warning>
+
+## Hook Decorators
+
+Create custom hooks that integrate with NestJS's dependency injection to extend Better Auth functionality.
+
+### Prerequisites
+
+<Note>
+  To use hook decorators, you must set `hooks: {}` (empty object) in your Better Auth configuration. You can still add your own Better Auth hooks alongside the NestJS hooks.
+</Note>
+
+```typescript auth.ts
+import { betterAuth } from "better-auth";
+
+export const auth = betterAuth({
+  basePath: "/api/auth",
+  hooks: {}, // Required for hook decorators
+});
+```
+
+### @Hook()
+
+Class decorator that marks a provider as containing hook methods. Must be applied to classes that use `@BeforeHook()` or `@AfterHook()` decorators.
+
+```typescript
+import { SetMetadata } from "@nestjs/common";
+import { HOOK_KEY } from "./symbols";
+
+export const Hook = (): ClassDecorator => SetMetadata(HOOK_KEY, true);
+```
+
+### @BeforeHook()
+
+Registers a method to be executed **before** a specific auth route is processed.
+
+```typescript
+import { SetMetadata } from "@nestjs/common";
+import { BEFORE_HOOK_KEY } from "./symbols";
+
+export const BeforeHook = (path?: `/${string}`): CustomDecorator<symbol> =>
+  SetMetadata(BEFORE_HOOK_KEY, path);
+```
+
+### @AfterHook()
+
+Registers a method to be executed **after** a specific auth route is processed.
+
+```typescript
+import { SetMetadata } from "@nestjs/common";
+import { AFTER_HOOK_KEY } from "./symbols";
+
+export const AfterHook = (path?: `/${string}`): CustomDecorator<symbol> =>
+  SetMetadata(AFTER_HOOK_KEY, path);
+```
+
+### Complete Example
+
+<CodeGroup>
+```typescript hooks/sign-up.hook.ts
+import { Injectable } from "@nestjs/common";
+import {
+  BeforeHook,
+  Hook,
+  AuthHookContext,
+} from "@thallesp/nestjs-better-auth";
+import { SignUpService } from "./sign-up.service";
+import { APIError } from "better-auth/api";
+
+@Hook()
+@Injectable()
+export class SignUpHook {
+  constructor(private readonly signUpService: SignUpService) {}
+
+  @BeforeHook("/sign-up/email")
+  async handle(ctx: AuthHookContext) {
+    const { body } = ctx;
+    const email = body.email as string;
+
+    // Enforce email domain restriction
+    if (!email.endsWith("@company.com")) {
+      throw new APIError("FORBIDDEN", {
+        message: "Only company email addresses are allowed",
+      });
+    }
+
+    // Custom validation logic
+    await this.signUpService.validateSignUp(ctx);
+  }
+}
+```
+
+```typescript app.module.ts
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { SignUpHook } from "./hooks/sign-up.hook";
+import { SignUpService } from "./sign-up.service";
+import { auth } from "./auth";
+
+@Module({
+  imports: [AuthModule.forRoot({ auth })],
+  providers: [SignUpHook, SignUpService],
+})
+export class AppModule {}
+```
+
+```typescript Type Definition
+import type { createAuthMiddleware } from "better-auth/api";
+
+/**
+ * Represents the context object passed to hooks.
+ */
+export type AuthHookContext = Parameters<
+  Parameters<typeof createAuthMiddleware>[0]
+>[0];
+```
+</CodeGroup>
+
+<Tip>
+  Use hooks for custom validation, logging, analytics, or integration with third-party services during the authentication flow.
+</Tip>
+
+## Decorator Comparison
+
+### Roles vs Permissions
+
+| Feature | @Roles() / @OrgRoles() | @UserHasPermission() / @MemberHasPermission() |
+|---------|------------------------|-----------------------------------------------|
+| **Granularity** | Coarse (role-based) | Fine (action-based) |
+| **Use Case** | General access levels | Specific resource actions |
+| **Configuration** | Simple role strings | Detailed permission mapping |
+| **Flexibility** | Limited | High |
+| **Setup Complexity** | Low | Medium |
+
+### User vs Organization
+
+| Decorator | Scope | Requires Active Org | Use Case |
+|-----------|-------|---------------------|----------|
+| `@Roles()` | User-level | No | System admins, moderators |
+| `@OrgRoles()` | Organization-level | Yes | Org owners, members |
+| `@UserHasPermission()` | User-level | No | System-wide permissions |
+| `@MemberHasPermission()` | Organization-level | Yes | Org-scoped permissions |
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Session Decorator" icon="user" href="/authentication/session-decorator">
+    Learn how to access session data in your controllers
+  </Card>
+  <Card title="Route Protection" icon="shield" href="/authentication/route-protection">
+    Understand how the AuthGuard protects your routes
+  </Card>
+</CardGroup>

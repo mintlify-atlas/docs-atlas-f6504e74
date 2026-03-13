@@ -1,0 +1,142 @@
+---
+title: "AuthService"
+description: "Injectable service for accessing Better Auth API endpoints"
+---
+
+## Overview
+
+`AuthService` is an injectable NestJS service that provides access to your Better Auth instance and its API endpoints.
+
+## Import
+
+```typescript
+import { AuthService } from '@thallesp/nestjs-better-auth';
+```
+
+## Type Signature
+
+```typescript
+class AuthService<T extends { api: T['api'] } = Auth>
+```
+
+The service supports generics to provide type safety when using Better Auth plugins.
+
+## Properties
+
+### api
+
+Access Better Auth API endpoints.
+
+```typescript
+get api(): T['api']
+```
+
+<ResponseField name="api" type="T['api']">
+  The API endpoints provided by your Better Auth instance
+</ResponseField>
+
+#### Example
+
+```typescript users.controller.ts
+import { Controller, Get, Request } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request as ExpressRequest } from 'express';
+
+@Controller('users')
+export class UsersController {
+  constructor(private authService: AuthService) {}
+
+  @Get('accounts')
+  async getAccounts(@Request() req: ExpressRequest) {
+    const accounts = await this.authService.api.listUserAccounts({
+      headers: fromNodeHeaders(req.headers),
+    });
+    return { accounts };
+  }
+}
+```
+
+### instance
+
+Access the complete Better Auth instance.
+
+```typescript
+get instance(): T
+```
+
+<ResponseField name="instance" type="T">
+  The complete Better Auth instance with all plugin functionality
+</ResponseField>
+
+#### Example
+
+```typescript
+import { Injectable } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import type { auth } from './auth';
+
+@Injectable()
+export class UserService {
+  constructor(private authService: AuthService<typeof auth>) {}
+
+  async customOperation() {
+    // Access plugin-specific functionality
+    return this.authService.instance;
+  }
+}
+```
+
+## Using Generics with Plugins
+
+When using Better Auth plugins that extend the API, use generics for type safety:
+
+```typescript
+import { Injectable } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { auth } from './auth'; // Your Better Auth instance with plugins
+
+@Injectable()
+export class ApiKeyService {
+  constructor(private authService: AuthService<typeof auth>) {}
+
+  async createApiKey(name: string, expiresAt: Date) {
+    // TypeScript knows about plugin methods
+    return this.authService.api.createApiKey({
+      body: { name, expiresAt },
+    });
+  }
+}
+```
+
+## Source Reference
+
+Implementation: [src/auth-service.ts:12-32](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-service.ts#L12-L32)
+
+```typescript src/auth-service.ts lines
+export class AuthService<T extends { api: T['api'] } = Auth> {
+  constructor(
+    @Inject(MODULE_OPTIONS_TOKEN)
+    private readonly options: AuthModuleOptions<T>,
+  ) {}
+
+  get api(): T['api'] {
+    return this.options.auth.api;
+  }
+
+  get instance(): T {
+    return this.options.auth;
+  }
+}
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="AuthModule" icon="box" href="/api/auth-module">
+    Configure the AuthModule
+  </Card>
+  <Card title="Session Management" icon="user" href="/core/session-management">
+    Working with user sessions
+  </Card>
+</CardGroup>

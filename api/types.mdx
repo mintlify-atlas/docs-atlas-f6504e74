@@ -1,0 +1,182 @@
+---
+title: "Types"
+description: "TypeScript type definitions for NestJS Better Auth"
+---
+
+## UserSession
+
+The session type attached to requests after authentication.
+
+```typescript
+type UserSession = BaseUserSession & {
+  user: BaseUserSession['user'] & {
+    role?: string | string[];
+  };
+  session: BaseUserSession['session'] & {
+    activeOrganizationId?: string;
+  };
+};
+```
+
+<ResponseField name="user" type="object" required>
+  The authenticated user object
+  
+  <Expandable title="properties">
+    <ResponseField name="id" type="string">
+      Unique user identifier
+    </ResponseField>
+    
+    <ResponseField name="email" type="string">
+      User email address
+    </ResponseField>
+    
+    <ResponseField name="name" type="string">
+      User display name
+    </ResponseField>
+    
+    <ResponseField name="role" type="string | string[]">
+      User role(s) from Better Auth admin plugin
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="session" type="object" required>
+  The session metadata
+  
+  <Expandable title="properties">
+    <ResponseField name="id" type="string">
+      Unique session identifier
+    </ResponseField>
+    
+    <ResponseField name="userId" type="string">
+      User ID associated with this session
+    </ResponseField>
+    
+    <ResponseField name="expiresAt" type="Date">
+      Session expiration timestamp
+    </ResponseField>
+    
+    <ResponseField name="activeOrganizationId" type="string">
+      Currently active organization ID (from organization plugin)
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Usage
+
+```typescript
+import { UserSession } from '@thallesp/nestjs-better-auth';
+import { Session } from '@thallesp/nestjs-better-auth';
+
+@Controller('users')
+export class UserController {
+  @Get('me')
+  async getProfile(@Session() session: UserSession) {
+    return {
+      id: session.user.id,
+      email: session.user.email,
+      role: session.user.role,
+      organizationId: session.session.activeOrganizationId,
+    };
+  }
+}
+```
+
+## AuthHookContext
+
+The context object passed to hook methods.
+
+```typescript
+type AuthHookContext = Parameters<
+  Parameters<typeof createAuthMiddleware>[0]
+>[0];
+```
+
+<ResponseField name="context" type="AuthHookContext">
+  The hook execution context
+  
+  <Expandable title="properties">
+    <ResponseField name="path" type="string">
+      The auth route path (e.g., "/sign-up/email")
+    </ResponseField>
+    
+    <ResponseField name="request" type="Request">
+      The incoming request object
+    </ResponseField>
+    
+    <ResponseField name="body" type="any">
+      Parsed request body
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+### Usage
+
+```typescript hooks/sign-up.hook.ts
+import { Injectable } from '@nestjs/common';
+import { Hook, BeforeHook, AuthHookContext } from '@thallesp/nestjs-better-auth';
+
+@Hook()
+@Injectable()
+export class SignUpHook {
+  @BeforeHook('/sign-up/email')
+  async validateEmail(ctx: AuthHookContext) {
+    const email = ctx.body?.email;
+    if (!email.endsWith('@company.com')) {
+      throw new Error('Only company emails allowed');
+    }
+  }
+}
+```
+
+## AuthModuleOptions
+
+Configuration options for AuthModule.
+
+```typescript
+type AuthModuleOptions<A = Auth> = {
+  auth: A;
+  disableTrustedOriginsCors?: boolean;
+  bodyParser?: AuthModuleBodyParserOptions;
+  disableGlobalAuthGuard?: boolean;
+  disableControllers?: boolean;
+  middleware?: (req: Request, res: Response, next: NextFunction) => void;
+};
+```
+
+See [Module Options](/configuration/module-options) for detailed documentation.
+
+## PermissionCheck
+
+Permission check structure for permission-based decorators.
+
+```typescript
+type PermissionCheck = Record<string, string[]>;
+```
+
+### Example
+
+```typescript
+const permissions: PermissionCheck = {
+  project: ['create', 'update', 'delete'],
+  sale: ['read', 'create'],
+};
+```
+
+## Source Reference
+
+- UserSession: [src/auth-guard.ts:22-36](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L22-L36)
+- AuthHookContext: [src/decorators.ts:161-167](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L161-L167)
+- AuthModuleOptions: [src/auth-module-definition.ts:36-49](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-module-definition.ts#L36-L49)
+- PermissionCheck: [src/decorators.ts:57](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L57)
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Session Decorator" icon="at" href="/api/decorators/session">
+    Access sessions in controllers
+  </Card>
+  <Card title="Session Management" icon="user" href="/core/session-management">
+    Working with sessions
+  </Card>
+</CardGroup>

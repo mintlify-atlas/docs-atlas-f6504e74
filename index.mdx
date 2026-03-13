@@ -1,97 +1,160 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "NestJS Better Auth"
+description: "A comprehensive NestJS integration library for Better Auth, providing seamless authentication and authorization."
 ---
 
-## Setting up
+<div className="bg-white border border-[#e0e0e0] rounded-lg shadow-sm p-8 mb-8">
+  <h1 className="text-5xl font-bold text-[#1A1A1A] mb-4" style={{ fontFamily: 'Inter' }}>
+    NestJS Better Auth
+  </h1>
+  <p className="text-xl text-[#1A1A1A] mb-6" style={{ fontFamily: 'Inter' }}>
+    Easily add authentication to your NestJS project with Better Auth integration
+  </p>
+  <div className="flex gap-4">
+    <a 
+      href="/quickstart" 
+      className="inline-block px-6 py-3 bg-[#1a73e8] text-white font-semibold rounded"
+      style={{ fontFamily: 'Inter', textDecoration: 'none' }}
+    >
+      Get Started
+    </a>
+    <a 
+      href="https://github.com/ThallesP/nestjs-better-auth" 
+      className="inline-block px-6 py-3 bg-transparent text-[#1a73e8] font-semibold rounded border-2 border-[#1a73e8]"
+      style={{ fontFamily: 'Inter', textDecoration: 'none' }}
+      target="_blank"
+    >
+      View on GitHub
+    </a>
+  </div>
+</div>
 
-Get your documentation site up and running in minutes.
+## Key Features
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Global Authentication Guard" icon="shield-halved" href="/core/auth-guard">
+    Protect all routes by default with route-level control using decorators
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Better Auth Integration" icon="plug" href="/core/auth-module">
+    Seamless integration with NestJS dependency injection system
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Role-Based Access Control" icon="users" href="/authorization/role-based-access">
+    System-level and organization-level role management
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Permission-Based Access" icon="key" href="/authorization/permission-based-access">
+    Fine-grained permission-based access control
   </Card>
-</Columns>
+  <Card title="Custom Hooks" icon="code" href="/advanced/hooks">
+    Create hooks that integrate with NestJS dependency injection
+  </Card>
+  <Card title="GraphQL & WebSocket" icon="circle-nodes" href="/advanced/graphql">
+    Full support for GraphQL resolvers and WebSocket gateways
+  </Card>
+  <Card title="Express & Fastify" icon="server" href="/configuration/adapters">
+    Works with both Express and Fastify adapters
+  </Card>
+  <Card title="Flexible Configuration" icon="gear" href="/configuration/module-options">
+    Customize body parsers, CORS, and more
+  </Card>
+</CardGroup>
 
-## Create beautiful pages
+## Quick Installation
 
-Everything you need to create world-class documentation.
+<CodeGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+```bash npm
+npm install @thallesp/nestjs-better-auth
+```
 
-## Need inspiration?
+```bash yarn
+yarn add @thallesp/nestjs-better-auth
+```
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+```bash pnpm
+pnpm add @thallesp/nestjs-better-auth
+```
+
+```bash bun
+bun add @thallesp/nestjs-better-auth
+```
+
+</CodeGroup>
+
+## Simple Setup
+
+<Steps>
+  <Step title="Disable Body Parser">
+    Configure your NestJS application to disable the built-in body parser:
+    
+    ```typescript main.ts
+    import { NestFactory } from "@nestjs/core";
+    import { AppModule } from "./app.module";
+
+    async function bootstrap() {
+      const app = await NestFactory.create(AppModule, {
+        bodyParser: false,
+      });
+      await app.listen(process.env.PORT ?? 3333);
+    }
+    bootstrap();
+    ```
+  </Step>
+
+  <Step title="Import AuthModule">
+    Add the AuthModule to your root module:
+    
+    ```typescript app.module.ts
+    import { Module } from "@nestjs/common";
+    import { AuthModule } from "@thallesp/nestjs-better-auth";
+    import { auth } from "./auth";
+
+    @Module({
+      imports: [
+        AuthModule.forRoot({
+          auth,
+        }),
+      ],
+    })
+    export class AppModule {}
+    ```
+  </Step>
+
+  <Step title="Protect Routes">
+    Use decorators to control authentication on your routes:
+    
+    ```typescript user.controller.ts
+    import { Controller, Get } from "@nestjs/common";
+    import { Session, UserSession, AllowAnonymous } from "@thallesp/nestjs-better-auth";
+
+    @Controller("users")
+    export class UserController {
+      @Get("me")
+      async getProfile(@Session() session: UserSession) {
+        return session;
+      }
+
+      @Get("public")
+      @AllowAnonymous()
+      async publicRoute() {
+        return { message: "This route is public" };
+      }
+    }
+    ```
+  </Step>
+</Steps>
+
+## Why NestJS Better Auth?
+
+NestJS Better Auth bridges the gap between [Better Auth](https://www.better-auth.com/) and NestJS, providing a native integration that feels at home in your NestJS application. With built-in support for guards, decorators, and dependency injection, you get enterprise-grade authentication without sacrificing developer experience.
+
+<CardGroup cols={1}>
+  <Card title="Get Started" icon="rocket" href="/quickstart">
+    Follow our quickstart guide to add authentication to your NestJS app in minutes
+  </Card>
+  <Card title="Explore Features" icon="compass" href="/core/auth-module">
+    Learn about core concepts and advanced features
+  </Card>
+  <Card title="API Reference" icon="book" href="/api/auth-module">
+    Browse the complete API documentation
+  </Card>
+</CardGroup>

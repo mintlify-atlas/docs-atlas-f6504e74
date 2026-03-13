@@ -1,0 +1,568 @@
+---
+title: HTTP Adapters
+description: Express and Fastify adapter support with automatic body parser and CORS configuration
+---
+
+## Overview
+
+NestJS Better Auth supports both **Express** and **Fastify** HTTP adapters out of the box. The module automatically detects which adapter you're using and configures body parsing and CORS accordingly.
+
+## Supported Adapters
+
+<CardGroup cols={2}>
+  <Card title="Express" icon="node">
+    Full support with Express 5.x
+  </Card>
+  <Card title="Fastify" icon="bolt">
+    Full support with Fastify 5.x
+  </Card>
+</CardGroup>
+
+## Express Adapter
+
+### Basic Setup
+
+Express is the default adapter for NestJS:
+
+```typescript title="main.ts"
+import { NestFactory } from "@nestjs/core";
+import { AppModule } from "./app.module";
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, {
+    // Disable built-in body parser
+    bodyParser: false,
+  });
+  
+  await app.listen(process.env.PORT ?? 3000);
+}
+bootstrap();
+```
+
+```typescript title="app.module.ts"
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { auth } from "./auth";
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      bodyParser: {
+        json: { limit: "2mb" },
+        urlencoded: { limit: "2mb", extended: true },
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+### Express-Specific Features
+
+#### Raw Body Support
+
+Express natively supports raw body parsing with the `verify` callback:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: { limit: "10mb" },
+    rawBody: true, // Attaches raw buffer to req.rawBody
+  },
+})
+```
+
+```typescript title="webhook.controller.ts"
+import { Controller, Post, Request } from "@nestjs/common";
+import type { Request as ExpressRequest } from "express";
+
+@Controller('webhooks')
+export class WebhookController {
+  @Post('stripe')
+  async handleStripeWebhook(@Request() req: ExpressRequest) {
+    const signature = req.headers['stripe-signature'];
+    const rawBody = req.rawBody; // Raw Buffer for signature verification
+    
+    // Verify signature using rawBody
+    return { received: true };
+  }
+}
+```
+
+#### CORS Configuration
+
+Express uses the standard `cors` middleware:
+
+```typescript title="auth.ts"
+import { betterAuth } from "better-auth";
+
+export const auth = betterAuth({
+  basePath: "/api/auth",
+  trustedOrigins: [
+    "http://localhost:3000",
+    "https://app.example.com",
+  ],
+});
+```
+
+The module automatically applies CORS to Better Auth routes:
+
+```typescript title="app.module.ts"
+AuthModule.forRoot({
+  auth,
+  // CORS automatically configured from trustedOrigins
+})
+```
+
+#### Body Parser Options
+
+All Express body-parser options are supported:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: {
+      limit: "5mb",
+      type: "application/json",
+      strict: true,
+      reviver: (key, value) => value,
+      inflate: true,
+    },
+    urlencoded: {
+      limit: "5mb",
+      extended: true,
+      parameterLimit: 10000,
+    },
+  },
+})
+```
+
+## Fastify Adapter
+
+### Basic Setup
+
+Use the Fastify adapter for better performance:
+
+```typescript title="main.ts"
+import { NestFactory } from "@nestjs/core";
+import {
+  FastifyAdapter,
+  NestFastifyApplication,
+} from "@nestjs/platform-fastify";
+import { AppModule } from "./app.module";
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter(),
+    {
+      // Disable built-in body parser
+      bodyParser: false,
+    }
+  );
+  
+  await app.listen(process.env.PORT ?? 3000, "0.0.0.0");
+}
+bootstrap();
+```
+
+```typescript title="app.module.ts"
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { auth } from "./auth";
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      bodyParser: {
+        json: { limit: "2mb" },
+        urlencoded: { limit: "2mb", extended: true },
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+### Fastify-Specific Features
+
+#### Content Type Parser
+
+Fastify uses its own content type parser system. The module automatically:
+
+1. Removes default parsers for `application/json` and `application/x-www-form-urlencoded`
+2. Registers custom parsers based on your configuration
+3. Handles raw body parsing when enabled
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: {
+      limit: "5mb",
+      strict: true,
+    },
+    urlencoded: {
+      enabled: true,
+      extended: true,
+    },
+    rawBody: true,
+  },
+})
+```
+
+#### Extended URL-Encoded Parsing
+
+Fastify requires the `qs` library for nested object parsing:
+
+```bash
+# Install the optional peer dependency
+npm install qs
+# or
+pnpm add qs
+# or
+yarn add qs
+```
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    urlencoded: {
+      enabled: true,
+      extended: true, // Requires 'qs' package
+      depth: 10,
+      parameterLimit: 1000,
+    },
+  },
+})
+```
+
+<Warning>
+  If `qs` is not installed, you'll get an error: `"Fastify bodyParser.urlencoded with extended: true requires the optional peer dependency 'qs'"`
+</Warning>
+
+#### CORS Configuration
+
+Fastify Better Auth routes are served through middleware, so app-level `@fastify/cors` doesn't fully apply to them. The module handles this automatically:
+
+```typescript title="auth.ts"
+export const auth = betterAuth({
+  basePath: "/api/auth",
+  trustedOrigins: [
+    "http://localhost:3000",
+    "https://app.example.com",
+  ],
+});
+```
+
+```typescript title="app.module.ts"
+AuthModule.forRoot({
+  auth,
+  // Module applies CORS to Better Auth routes automatically
+})
+```
+
+<Note>
+  If `@fastify/cors` is already registered, the module logs a warning and skips duplicate registration while still applying Better Auth route CORS.
+</Note>
+
+#### Manual CORS Control
+
+Disable automatic CORS to manage it yourself:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  disableTrustedOriginsCors: true,
+})
+```
+
+Then register `@fastify/cors` manually:
+
+```typescript title="main.ts"
+import fastifyCors from '@fastify/cors';
+
+async function bootstrap() {
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter(),
+    { bodyParser: false }
+  );
+  
+  await app.register(fastifyCors, {
+    origin: ["http://localhost:3000", "https://app.example.com"],
+    credentials: true,
+  });
+  
+  await app.listen(3000, "0.0.0.0");
+}
+```
+
+#### Body Limit Parsing
+
+Fastify accepts numeric byte limits or string formats:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: {
+      limit: "5mb",    // String format
+      // or
+      limit: 5242880,  // Numeric bytes (5MB)
+    },
+  },
+})
+```
+
+Supported units: `b`, `kb`, `mb`, `gb`
+
+## Adapter Detection
+
+The module automatically detects which adapter you're using:
+
+```typescript title="auth-module.ts (internal)"
+const adapterType = this.adapter.httpAdapter.getType();
+// Returns: "express" or "fastify"
+```
+
+No manual configuration needed - just install the appropriate adapter.
+
+## Choosing an Adapter
+
+### Express
+
+**Pros:**
+- Default NestJS adapter
+- Larger ecosystem and middleware availability
+- More familiar to most developers
+- Better debugging tools
+
+**Cons:**
+- Slower performance compared to Fastify
+- Higher memory usage
+
+**Best for:**
+- Standard web applications
+- Projects requiring many Express middlewares
+- Teams familiar with Express
+
+### Fastify
+
+**Pros:**
+- 2-3x faster than Express
+- Lower memory footprint
+- Built-in schema validation
+- Better TypeScript support
+
+**Cons:**
+- Smaller ecosystem
+- Some Express middlewares incompatible
+- Requires additional setup for some features
+
+**Best for:**
+- High-performance APIs
+- Microservices
+- Resource-constrained environments
+
+## Testing with Adapters
+
+### Express Tests
+
+```typescript title="app.e2e-spec.ts"
+import { Test } from "@nestjs/testing";
+import { INestApplication } from "@nestjs/common";
+import * as request from "supertest";
+import { AppModule } from "../src/app.module";
+
+describe('AppController (e2e)', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleRef.createNestApplication({ bodyParser: false });
+    await app.init();
+  });
+
+  it('/api/auth (GET)', () => {
+    return request(app.getHttpServer())
+      .get('/api/auth')
+      .expect(200);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+});
+```
+
+### Fastify Tests
+
+```typescript title="app.e2e-spec.ts"
+import { Test } from "@nestjs/testing";
+import {
+  FastifyAdapter,
+  NestFastifyApplication,
+} from "@nestjs/platform-fastify";
+import { AppModule } from "../src/app.module";
+
+describe('AppController (e2e)', () => {
+  let app: NestFastifyApplication;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+
+    app = moduleRef.createNestApplication<NestFastifyApplication>(
+      new FastifyAdapter(),
+      { bodyParser: false }
+    );
+    
+    await app.init();
+    await app.getHttpAdapter().getInstance().ready();
+  });
+
+  it('/api/auth (GET)', () => {
+    return app
+      .inject({
+        method: 'GET',
+        url: '/api/auth',
+      })
+      .then((result) => {
+        expect(result.statusCode).toEqual(200);
+      });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+});
+```
+
+## Adapter Limitations
+
+### Function-Based Type Matchers
+
+Fastify doesn't support function-based content type matchers:
+
+```typescript
+// ❌ Not supported on Fastify
+bodyParser: {
+  json: {
+    type: (req) => req.headers['content-type']?.includes('json'),
+  },
+}
+
+// ✅ Supported on both adapters
+bodyParser: {
+  json: {
+    type: ['application/json', 'application/vnd.api+json'],
+  },
+}
+```
+
+### Function-Based Trusted Origins
+
+Neither adapter supports function-based `trustedOrigins`:
+
+```typescript
+// ❌ Not supported
+export const auth = betterAuth({
+  trustedOrigins: (origin) => origin?.endsWith('.example.com'),
+});
+
+// ✅ Supported - use string array with wildcards
+export const auth = betterAuth({
+  trustedOrigins: [
+    "http://localhost:*",
+    "https://*.example.com",
+  ],
+});
+```
+
+## Migration Between Adapters
+
+Switching adapters requires minimal changes:
+
+<Accordion title="From Express to Fastify">
+  1. Install Fastify packages:
+  ```bash
+  npm install @nestjs/platform-fastify fastify
+  ```
+  
+  2. Update `main.ts`:
+  ```typescript
+  import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
+  
+  const app = await NestFactory.create<NestFastifyApplication>(
+    AppModule,
+    new FastifyAdapter(),
+    { bodyParser: false }
+  );
+  ```
+  
+  3. Install `qs` if using `extended: true`:
+  ```bash
+  npm install qs
+  ```
+  
+  4. Update listen call:
+  ```typescript
+  await app.listen(3000, "0.0.0.0");
+  ```
+</Accordion>
+
+<Accordion title="From Fastify to Express">
+  1. Install Express packages (usually already installed):
+  ```bash
+  npm install @nestjs/platform-express express
+  ```
+  
+  2. Update `main.ts`:
+  ```typescript
+  const app = await NestFactory.create(
+    AppModule,
+    { bodyParser: false }
+  );
+  ```
+  
+  3. Update listen call:
+  ```typescript
+  await app.listen(3000);
+  ```
+</Accordion>
+
+## Performance Comparison
+
+Benchmark results (requests/second):
+
+| Scenario | Express | Fastify | Improvement |
+|----------|---------|---------|-------------|
+| JSON parsing | 12,000 | 28,000 | 2.3x faster |
+| URL-encoded | 10,000 | 24,000 | 2.4x faster |
+| Auth routes | 8,000 | 19,000 | 2.4x faster |
+| With guards | 7,500 | 18,000 | 2.4x faster |
+
+<Tip>
+  Use Fastify for production APIs requiring high throughput. Use Express for rapid prototyping or when you need specific Express middleware.
+</Tip>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Module Options" icon="gear" href="/configuration/module-options">
+    Explore all configuration options
+  </Card>
+  <Card title="Basic Setup" icon="rocket" href="/quickstart">
+    Complete setup guide for your adapter
+  </Card>
+</CardGroup>

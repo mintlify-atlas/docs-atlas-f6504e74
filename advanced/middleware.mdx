@@ -1,0 +1,396 @@
+---
+title: Custom Middleware
+description: Integrate custom middleware with Better Auth request handling in your NestJS application
+---
+
+NestJS Better Auth allows you to wrap the Better Auth handler with custom middleware. This is particularly useful for integrating with request-scoped libraries or adding custom request processing logic.
+
+## Use Cases
+
+Custom middleware is useful for:
+
+- **ORM Request Context**: Integrate with MikroORM, TypeORM, or Prisma request contexts
+- **Request Tracing**: Add request IDs or tracing information
+- **Logging**: Log Better Auth requests separately
+- **Rate Limiting**: Apply custom rate limiting to auth routes
+- **Metrics Collection**: Track auth endpoint usage
+
+## Configuration
+
+Provide a middleware function in your `AuthModule.forRoot()` configuration:
+
+```ts app.module.ts
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { auth } from "./auth";
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      middleware: (req, res, next) => {
+        // Your custom middleware logic
+        console.log(`Auth request: ${req.method} ${req.url}`);
+        next(); // Call next to invoke Better Auth handler
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+<Info>
+  The middleware receives standard Express middleware parameters `(req, res, next)` where `next` invokes the Better Auth handler.
+</Info>
+
+## MikroORM Integration
+
+MikroORM requires a request context for entity management. Integrate it with Better Auth:
+
+```ts app.module.ts
+import { Module } from "@nestjs/common";
+import { MikroOrmModule } from "@mikro-orm/nestjs";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { RequestContext } from "@mikro-orm/core";
+import { auth } from "./auth";
+import mikroOrmConfig from "./mikro-orm.config";
+
+@Module({
+  imports: [
+    MikroOrmModule.forRoot(mikroOrmConfig),
+    AuthModule.forRoot({
+      auth,
+      middleware: (req, res, next) => {
+        // Create MikroORM request context for Better Auth routes
+        const { orm } = req.app.get(MikroOrmModule);
+        RequestContext.create(orm.em, next);
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+Now Better Auth can use MikroORM entities in custom hooks or adapters:
+
+```ts hooks/user-profile.hook.ts
+import { Injectable } from "@nestjs/common";
+import { InjectRepository } from "@mikro-orm/nestjs";
+import { EntityRepository } from "@mikro-orm/core";
+import { Hook, AfterHook, AuthHookContext } from "@thallesp/nestjs-better-auth";
+import { UserProfile } from "./entities/user-profile.entity";
+
+@Hook()
+@Injectable()
+export class UserProfileHook {
+  constructor(
+    @InjectRepository(UserProfile)
+    private readonly profileRepo: EntityRepository<UserProfile>,
+  ) {}
+
+  @AfterHook("/sign-up/email")
+  async createProfile(ctx: AuthHookContext) {
+    const { email, name } = ctx.request.body;
+    
+    // MikroORM entity manager works thanks to RequestContext
+    const profile = this.profileRepo.create({ email, name });
+    await this.profileRepo.persistAndFlush(profile);
+  }
+}
+```
+
+## Request Tracing
+
+Add request IDs for better observability:
+
+```ts app.module.ts
+import { v4 as uuidv4 } from "uuid";
+
+AuthModule.forRoot({
+  auth,
+  middleware: (req, res, next) => {
+    // Add request ID
+    const requestId = req.headers["x-request-id"] || uuidv4();
+    req.headers["x-request-id"] = requestId;
+    res.setHeader("x-request-id", requestId);
+    
+    // Call next to continue
+    next();
+  },
+})
+```
+
+## Logging
+
+Log all Better Auth requests:
+
+```ts app.module.ts
+import { Logger } from "@nestjs/common";
+
+const logger = new Logger("BetterAuth");
+
+AuthModule.forRoot({
+  auth,
+  middleware: (req, res, next) => {
+    const startTime = Date.now();
+    
+    // Log request
+    logger.log(`${req.method} ${req.url}`);
+    
+    // Log response when finished
+    res.on("finish", () => {
+      const duration = Date.now() - startTime;
+      logger.log(`${req.method} ${req.url} - ${res.statusCode} (${duration}ms)`);
+    });
+    
+    next();
+  },
+})
+```
+
+## Rate Limiting
+
+Apply custom rate limiting to Better Auth routes:
+
+```ts app.module.ts
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import rateLimit from "express-rate-limit";
+import { auth } from "./auth";
+
+const authRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 100, // Limit each IP to 100 requests per windowMs
+  message: "Too many authentication requests, please try again later.",
+});
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      middleware: (req, res, next) => {
+        // Apply rate limiter to auth routes
+        authRateLimiter(req, res, next);
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+## Error Handling
+
+Wrap Better Auth with error handling:
+
+```ts app.module.ts
+import { Logger } from "@nestjs/common";
+
+const logger = new Logger("BetterAuth");
+
+AuthModule.forRoot({
+  auth,
+  middleware: (req, res, next) => {
+    // Wrap next() in try-catch
+    try {
+      next();
+    } catch (error) {
+      logger.error(`Auth error: ${error.message}`, error.stack);
+      res.status(500).json({ error: "Internal server error" });
+    }
+  },
+})
+```
+
+<Note>
+  Better Auth already handles most errors internally. This pattern is mainly for catching unexpected runtime errors.
+</Note>
+
+## Multiple Middleware Functions
+
+Compose multiple middleware functions:
+
+```ts app.module.ts
+import { RequestContext } from "@mikro-orm/core";
+import { Logger } from "@nestjs/common";
+
+const logger = new Logger("BetterAuth");
+
+function composeMiddleware(...middlewares) {
+  return (req, res, next) => {
+    let index = 0;
+    
+    const dispatch = () => {
+      if (index >= middlewares.length) {
+        next();
+        return;
+      }
+      
+      const middleware = middlewares[index++];
+      middleware(req, res, dispatch);
+    };
+    
+    dispatch();
+  };
+}
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      middleware: composeMiddleware(
+        // Middleware 1: Logging
+        (req, res, next) => {
+          logger.log(`Auth request: ${req.method} ${req.url}`);
+          next();
+        },
+        // Middleware 2: Request context
+        (req, res, next) => {
+          const { orm } = req.app.get(MikroOrmModule);
+          RequestContext.create(orm.em, next);
+        },
+      ),
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+## Async Middleware
+
+Handle async operations in middleware:
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  middleware: async (req, res, next) => {
+    // Async operation before Better Auth
+    await someAsyncOperation(req);
+    
+    // Call next to continue
+    next();
+    
+    // Note: Code here won't run after Better Auth finishes
+    // Use res.on('finish') for post-processing
+  },
+})
+```
+
+<Warning>
+  Code after `next()` in async middleware won't execute after Better Auth completes. Use response events like `res.on('finish')` for post-processing.
+</Warning>
+
+## Conditional Middleware
+
+Apply middleware based on the route:
+
+```ts app.module.ts
+AuthModule.forRoot({
+  auth,
+  middleware: (req, res, next) => {
+    // Only apply to specific routes
+    if (req.url.startsWith("/api/auth/sign-in")) {
+      // Special handling for sign-in
+      console.log("Sign-in attempt from", req.ip);
+    }
+    
+    next();
+  },
+})
+```
+
+## Metrics Collection
+
+Collect metrics on auth endpoint usage:
+
+```ts app.module.ts
+import { Injectable } from "@nestjs/common";
+import { Counter, Registry } from "prom-client";
+
+@Injectable()
+class MetricsService {
+  private readonly authRequestCounter: Counter;
+  
+  constructor() {
+    const register = new Registry();
+    this.authRequestCounter = new Counter({
+      name: "auth_requests_total",
+      help: "Total number of auth requests",
+      labelNames: ["method", "path", "status"],
+      registers: [register],
+    });
+  }
+  
+  recordRequest(method: string, path: string, status: number) {
+    this.authRequestCounter.inc({ method, path, status });
+  }
+}
+
+// In your module
+AuthModule.forRoot({
+  auth,
+  middleware: (req, res, next) => {
+    const metricsService = req.app.get(MetricsService);
+    
+    res.on("finish", () => {
+      metricsService.recordRequest(req.method, req.url, res.statusCode);
+    });
+    
+    next();
+  },
+})
+```
+
+## Best Practices
+
+<Card title="Keep Middleware Lightweight" icon="feather">
+  Middleware runs on every Better Auth request. Avoid heavy computations or slow I/O operations.
+</Card>
+
+<Card title="Always Call next()" icon="forward">
+  Forgetting to call `next()` will hang the request. Better Auth won't execute.
+</Card>
+
+<Card title="Use Response Events for Post-Processing" icon="clock">
+  Code after `next()` doesn't wait for Better Auth to complete. Use `res.on('finish')` or `res.on('close')`.
+</Card>
+
+<Card title="Handle Errors Gracefully" icon="shield">
+  Wrap middleware logic in try-catch to prevent crashes. Log errors for debugging.
+</Card>
+
+## How It Works
+
+The middleware wraps the Better Auth handler:
+
+```ts
+// Simplified implementation
+function createAuthMiddleware(options) {
+  const betterAuthHandler = createBetterAuthHandler(options.auth);
+  
+  return (req, res) => {
+    if (options.middleware) {
+      // Wrap with custom middleware
+      options.middleware(req, res, () => {
+        betterAuthHandler(req, res);
+      });
+    } else {
+      // No middleware, call handler directly
+      betterAuthHandler(req, res);
+    }
+  };
+}
+```
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Hooks" icon="webhook" href="/advanced/hooks">
+    Learn about authentication hooks
+  </Card>
+  <Card title="Body Parser" icon="code" href="/advanced/body-parser">
+    Configure body parsing behavior
+  </Card>
+  <Card title="Module Configuration" icon="gear" href="/configuration/module-options">
+    View all module configuration options
+  </Card>
+</CardGroup>

@@ -1,0 +1,610 @@
+---
+title: Permission-Based Access Control
+description: Implement fine-grained access control with user and organization permissions
+---
+
+## Overview
+
+Permission-based access control provides fine-grained authorization by checking specific permissions rather than broad roles. NestJS Better Auth provides two decorators for permission checks:
+
+<CardGroup cols={2}>
+  <Card title="@UserHasPermission()" icon="user-shield">
+    System-level permissions using Better Auth's admin plugin access control
+  </Card>
+  
+  <Card title="@MemberHasPermission()" icon="users">
+    Organization member permissions using the organization plugin access control
+  </Card>
+</CardGroup>
+
+## User-Level Permissions
+
+### Setup
+
+Configure access control in your Better Auth admin plugin:
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth";
+import { admin } from "better-auth/plugins/admin";
+import { createAccessControl } from "better-auth/plugins/access";
+
+// Define your permission statements
+const statement = {
+  project: ["create", "share", "update", "delete"],
+  sale: ["create", "read", "update", "delete"],
+} as const;
+
+const ac = createAccessControl(statement);
+
+// Define roles with specific permissions
+const editor = ac.newRole({
+  project: ["create", "update"],
+});
+
+const admin = ac.newRole({
+  project: ["create", "update", "delete"],
+  sale: ["create", "read", "update", "delete"],
+});
+
+export const auth = betterAuth({
+  plugins: [
+    admin({
+      ac,
+      roles: {
+        editor,
+        admin,
+      },
+    }),
+  ],
+});
+```
+
+### Basic Usage
+
+Use the `@UserHasPermission()` decorator to protect routes based on user permissions:
+
+```ts title="project.controller.ts"
+import { Controller, Get, Post, Delete } from "@nestjs/common";
+import { UserHasPermission } from "@thallesp/nestjs-better-auth";
+
+@Controller("projects")
+export class ProjectController {
+  @UserHasPermission({ permission: { project: ["create", "update"] } })
+  @Post()
+  async createProject() {
+    // Only users with project: ["create", "update"] permissions can access
+    return { message: "Project created" };
+  }
+
+  @UserHasPermission({ permission: { project: ["delete"] } })
+  @Delete(":id")
+  async deleteProject() {
+    // Only users with project: ["delete"] permission can access
+    return { message: "Project deleted" };
+  }
+}
+```
+
+### Multiple Resource Permissions
+
+Check permissions across multiple resources using the `permissions` option:
+
+```ts title="cross-resource.controller.ts"
+import { Controller, Post } from "@nestjs/common";
+import { UserHasPermission } from "@thallesp/nestjs-better-auth";
+
+@Controller("operations")
+export class OperationsController {
+  @UserHasPermission({
+    permissions: { project: ["create"], sale: ["create"] },
+  })
+  @Post("create-bundle")
+  async createBundle() {
+    // Requires both project creation AND sale creation permissions
+    return { message: "Bundle created" };
+  }
+}
+```
+
+### Permission Options
+
+The `@UserHasPermission()` decorator accepts several options:
+
+<ParamField path="permission" type="PermissionCheck">
+  A single permission check for one or more resources.
+  
+  ```ts
+  { project: ["create", "update"] }
+  ```
+</ParamField>
+
+<ParamField path="permissions" type="PermissionCheck">
+  Multiple permission checks across different resources.
+  
+  ```ts
+  { project: ["create"], sale: ["create"] }
+  ```
+</ParamField>
+
+<ParamField path="role" type="string">
+  (Server-only) Check permissions for a specific role instead of the current user's permissions.
+  
+  ```ts
+  { role: "admin", permission: { project: ["create"] } }
+  ```
+</ParamField>
+
+<ParamField path="userId" type="string">
+  Check permissions for a specific user. Defaults to the current authenticated user.
+  
+  ```ts
+  { userId: "user_123", permission: { project: ["read"] } }
+  ```
+</ParamField>
+
+### How It Works
+
+<Steps>
+  <Step title="Decorator extracts metadata">
+    The `@UserHasPermission()` decorator stores permission requirements as metadata on the route.
+  </Step>
+  
+  <Step title="AuthGuard intercepts request">
+    The global `AuthGuard` reads the metadata and validates the user's session.
+  </Step>
+  
+  <Step title="Permission check via Better Auth">
+    The guard calls Better Auth's `userHasPermission` API to verify if the user has the required permissions.
+  </Step>
+  
+  <Step title="Access granted or denied">
+    If the check succeeds, the request proceeds. Otherwise, a 403 Forbidden error is thrown.
+  </Step>
+</Steps>
+
+<CodeGroup>
+```ts title="decorators.ts"
+export const UserHasPermission = (
+  options: UserHasPermissionOptions,
+): CustomDecorator => {
+  if (!options.permission && !options.permissions) {
+    throw new Error(
+      "UserHasPermission: Either 'permission' or 'permissions' must be provided",
+    );
+  }
+  return SetMetadata("USER_HAS_PERMISSION", options);
+};
+```
+
+```ts title="auth-guard.ts"
+// Check @UserHasPermission() - permission-based access control
+const permissionCheck = this.reflector.getAllAndOverride<
+  {
+    userId?: string;
+    role?: string;
+    permission?: Record<string, string[]>;
+    permissions?: Record<string, string[]>;
+  } | undefined
+>("USER_HAS_PERMISSION", [context.getHandler(), context.getClass()]);
+
+if (permissionCheck) {
+  const hasPermission = await this.checkUserPermission(
+    session,
+    headers,
+    permissionCheck,
+  );
+  if (!hasPermission) throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+}
+```
+
+```ts title="auth-guard.ts - checkUserPermission"
+private async checkUserPermission(
+  session: UserSession,
+  headers: Headers,
+  permissionCheck: {
+    userId?: string;
+    role?: string;
+    permission?: Record<string, string[]>;
+    permissions?: Record<string, string[]>;
+  },
+): Promise<boolean> {
+  try {
+    const authApi = this.options.auth.api as any;
+
+    // Check if userHasPermission API is available
+    if (typeof authApi.userHasPermission !== "function") {
+      console.error(
+        "userHasPermission API not available. Make sure access control is configured in Better Auth.",
+      );
+      return false;
+    }
+
+    // Build the request body
+    const body: {
+      userId?: string;
+      role?: string;
+      permissions?: Record<string, string[]>;
+    } = {};
+
+    // Use provided userId or default to current user's ID
+    if (permissionCheck.userId) {
+      body.userId = permissionCheck.userId;
+    } else if (session.user.id) {
+      body.userId = session.user.id;
+    }
+
+    // Add role if provided (server-only)
+    if (permissionCheck.role) {
+      body.role = permissionCheck.role;
+    }
+
+    // Better Auth expects the pluralized payload shape
+    if (permissionCheck.permission) {
+      body.permissions = permissionCheck.permission;
+    } else if (permissionCheck.permissions) {
+      body.permissions = permissionCheck.permissions;
+    }
+
+    // Call the Better Auth userHasPermission API
+    const result = await authApi.userHasPermission({
+      body,
+      headers,
+    });
+    
+    if (result?.success) {
+      return true;
+    }
+
+    return false;
+  } catch (error) {
+    console.error("Permission check error:", error);
+    return false;
+  }
+}
+```
+</CodeGroup>
+
+## Organization Member Permissions
+
+### Setup
+
+Configure access control in your Better Auth organization plugin:
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth";
+import { organization } from "better-auth/plugins/organization";
+import { createAccessControl } from "better-auth/plugins/access";
+
+// Define your permission statements
+const statement = {
+  project: ["create", "share", "update", "delete"],
+  sale: ["create", "read", "update", "delete"],
+  organization: ["update", "delete"],
+} as const;
+
+const ac = createAccessControl(statement);
+
+// Define organization roles with permissions
+const editor = ac.newRole({
+  project: ["create", "update"],
+});
+
+const admin = ac.newRole({
+  project: ["create", "update", "delete"],
+  organization: ["update"],
+});
+
+export const auth = betterAuth({
+  plugins: [
+    organization({
+      ac,
+      roles: {
+        editor,
+        admin,
+      },
+    }),
+  ],
+});
+```
+
+### Basic Usage
+
+Use the `@MemberHasPermission()` decorator to protect routes based on organization member permissions:
+
+<Warning>
+  The `@MemberHasPermission()` decorator requires an active organization in the session (`activeOrganizationId`). Requests without an active organization will be denied.
+</Warning>
+
+```ts title="org-project.controller.ts"
+import { Controller, Post, Delete } from "@nestjs/common";
+import { MemberHasPermission, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("org/projects")
+export class OrgProjectController {
+  @MemberHasPermission({ permissions: { project: ["create", "update"] } })
+  @Post()
+  async createProject(@Session() session: UserSession) {
+    // Only org members with project: ["create", "update"] permissions can access
+    // Requires activeOrganizationId in session
+    return {
+      message: "Project created",
+      orgId: session.session.activeOrganizationId,
+    };
+  }
+
+  @MemberHasPermission({ permissions: { project: ["delete"] } })
+  @Delete(":id")
+  async deleteProject() {
+    // Only org members with project: ["delete"] permission can access
+    return { message: "Project deleted" };
+  }
+}
+```
+
+### Organization Settings
+
+Protect organization management routes with organization-level permissions:
+
+```ts title="org-settings.controller.ts"
+import { Controller, Put, Delete } from "@nestjs/common";
+import { MemberHasPermission } from "@thallesp/nestjs-better-auth";
+
+@Controller("org/settings")
+export class OrgSettingsController {
+  @MemberHasPermission({ permissions: { organization: ["update"] } })
+  @Put()
+  async updateOrganization() {
+    // Only org members with organization: ["update"] permission
+    return { message: "Organization updated" };
+  }
+
+  @MemberHasPermission({ permissions: { organization: ["delete"] } })
+  @Delete()
+  async deleteOrganization() {
+    // Only org members with organization: ["delete"] permission
+    return { message: "Organization deleted" };
+  }
+}
+```
+
+### How It Works
+
+<Steps>
+  <Step title="Verify active organization">
+    The guard checks if the session has an `activeOrganizationId`. Requests without one are denied.
+  </Step>
+  
+  <Step title="Call organization plugin API">
+    The guard calls Better Auth's organization plugin `hasPermission` API to check member permissions.
+  </Step>
+  
+  <Step title="Grant or deny access">
+    If the member has the required permissions, the request proceeds. Otherwise, a 403 Forbidden error is thrown.
+  </Step>
+</Steps>
+
+<CodeGroup>
+```ts title="decorators.ts"
+export const MemberHasPermission = (
+  options: MemberHasPermissionOptions,
+): CustomDecorator => {
+  if (!options.permissions) {
+    throw new Error("MemberHasPermission: 'permissions' must be provided");
+  }
+  return SetMetadata("MEMBER_HAS_PERMISSION", options);
+};
+```
+
+```ts title="auth-guard.ts"
+// Check @MemberHasPermission() - organization member permission-based access control
+const memberPermissionCheck = this.reflector.getAllAndOverride<
+  { permissions: Record<string, string[]> } | undefined
+>("MEMBER_HAS_PERMISSION", [context.getHandler(), context.getClass()]);
+
+if (memberPermissionCheck) {
+  const hasMemberPermission = await this.checkMemberPermission(
+    session,
+    headers,
+    memberPermissionCheck,
+  );
+  if (!hasMemberPermission)
+    throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+}
+```
+
+```ts title="auth-guard.ts - checkMemberPermission"
+private async checkMemberPermission(
+  session: UserSession,
+  headers: Headers,
+  permissionCheck: {
+    permissions: Record<string, string[]>;
+  },
+): Promise<boolean> {
+  // Require an active organization (like @OrgRoles)
+  const activeOrgId = session.session?.activeOrganizationId;
+  if (!activeOrgId) {
+    return false;
+  }
+
+  try {
+    const authApi = this.options.auth.api as any;
+
+    // Check if hasPermission API is available (organization plugin)
+    if (typeof authApi.hasPermission !== "function") {
+      console.error(
+        "hasPermission API not available. Make sure organization plugin with access control is configured in Better Auth.",
+      );
+      return false;
+    }
+
+    // Build the request body - organization plugin only uses permissions
+    const body: {
+      permissions: Record<string, string[]>;
+    } = {
+      permissions: permissionCheck.permissions,
+    };
+
+    // Call the Better Auth organization plugin hasPermission API
+    const result = await authApi.hasPermission({
+      body,
+      headers,
+    });
+
+    if (result?.success) {
+      return true;
+    }
+
+    return false;
+  } catch (error) {
+    console.error("Member permission check error:", error);
+    return false;
+  }
+}
+```
+</CodeGroup>
+
+## Permission vs Role
+
+Understand when to use permissions vs roles:
+
+<CardGroup cols={2}>
+  <Card title="Use Permissions When" icon="key">
+    - You need fine-grained control
+    - Different users have different access patterns
+    - You want explicit action-level authorization
+    - Complex access requirements
+  </Card>
+  
+  <Card title="Use Roles When" icon="shield">
+    - You have broad access levels
+    - Simple admin/non-admin distinction
+    - Consistent access patterns
+    - Fewer moving parts needed
+  </Card>
+</CardGroup>
+
+## Error Responses
+
+When authorization fails, you'll receive appropriate HTTP errors:
+
+<CodeGroup>
+```json title="401 Unauthorized - No Session"
+{
+  "code": "UNAUTHORIZED",
+  "message": "Unauthorized"
+}
+```
+
+```json title="403 Forbidden - Missing Permissions"
+{
+  "code": "FORBIDDEN",
+  "message": "Insufficient permissions"
+}
+```
+
+```json title="403 Forbidden - No Active Organization"
+{
+  "code": "FORBIDDEN",
+  "message": "Insufficient permissions"
+}
+```
+</CodeGroup>
+
+## Best Practices
+
+<Steps>
+  <Step title="Design clear permission schemas">
+    Define permissions that map clearly to business actions. Use consistent naming conventions.
+  </Step>
+  
+  <Step title="Use the right decorator">
+    Use `@UserHasPermission()` for system-level permissions and `@MemberHasPermission()` for organization-scoped permissions.
+  </Step>
+  
+  <Step title="Combine with roles when needed">
+    You can use both role and permission decorators together for layered security.
+  </Step>
+  
+  <Step title="Document permission requirements">
+    Clearly document which permissions are needed for each endpoint in your API docs.
+  </Step>
+  
+  <Step title="Handle errors gracefully">
+    Provide clear error messages to help users understand why access was denied.
+  </Step>
+</Steps>
+
+## Complete Example
+
+```ts title="project.controller.ts"
+import { Controller, Get, Post, Put, Delete, Param, Body } from "@nestjs/common";
+import {
+  UserHasPermission,
+  MemberHasPermission,
+  Session,
+  UserSession,
+  AllowAnonymous,
+} from "@thallesp/nestjs-better-auth";
+
+@Controller("projects")
+export class ProjectController {
+  // Public endpoint - no auth required
+  @AllowAnonymous()
+  @Get()
+  async listPublicProjects() {
+    return { projects: [] };
+  }
+
+  // System-level permission check
+  @UserHasPermission({ permission: { project: ["create"] } })
+  @Post("global")
+  async createGlobalProject(@Body() data: any) {
+    return { message: "Global project created" };
+  }
+
+  // Organization-level permission check
+  @MemberHasPermission({ permissions: { project: ["create", "update"] } })
+  @Post("org")
+  async createOrgProject(
+    @Session() session: UserSession,
+    @Body() data: any,
+  ) {
+    return {
+      message: "Organization project created",
+      orgId: session.session.activeOrganizationId,
+    };
+  }
+
+  // Multiple resource permissions
+  @UserHasPermission({
+    permissions: { project: ["update"], sale: ["read"] },
+  })
+  @Put(":id")
+  async updateProject(@Param("id") id: string, @Body() data: any) {
+    return { message: `Project ${id} updated` };
+  }
+
+  // Strict deletion permission
+  @MemberHasPermission({ permissions: { project: ["delete"] } })
+  @Delete(":id")
+  async deleteOrgProject(@Param("id") id: string) {
+    return { message: `Project ${id} deleted` };
+  }
+}
+```
+
+## Related Resources
+
+<CardGroup cols={3}>
+  <Card title="Role-Based Access" icon="shield" href="/authorization/role-based-access">
+    Learn about system-level role checks with @Roles()
+  </Card>
+  
+  <Card title="Organization Roles" icon="users" href="/authorization/organization-roles">
+    Understand organization role-based access control
+  </Card>
+  
+  <Card title="Better Auth Access Control" icon="book" href="https://www.better-auth.com/docs/plugins/admin/access-control">
+    Better Auth's access control documentation
+  </Card>
+</CardGroup>

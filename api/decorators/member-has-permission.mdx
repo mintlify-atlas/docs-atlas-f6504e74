@@ -1,0 +1,255 @@
+---
+title: "@MemberHasPermission()"
+description: "Decorator for organization-level permission-based access control"
+---
+
+## Overview
+
+`@MemberHasPermission()` restricts access to routes based on organization member permissions. It requires an active organization context.
+
+## Import
+
+```typescript
+import { MemberHasPermission } from '@thallesp/nestjs-better-auth';
+```
+
+## Type Signature
+
+```typescript
+const MemberHasPermission: (options: MemberHasPermissionOptions) => CustomDecorator
+```
+
+<ParamField path="options" type="MemberHasPermissionOptions" required>
+  Permission check options
+  
+  <Expandable title="properties">
+    <ParamField path="permissions" type="PermissionCheck" required>
+      The permissions to check
+    </ParamField>
+  </Expandable>
+</ParamField>
+
+## Implementation
+
+From [src/decorators.ts:130-137](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L130-L137):
+
+```typescript src/decorators.ts lines
+export const MemberHasPermission = (
+  options: MemberHasPermissionOptions,
+): CustomDecorator => {
+  if (!options.permissions) {
+    throw new Error("MemberHasPermission: 'permissions' must be provided");
+  }
+  return SetMetadata('MEMBER_HAS_PERMISSION', options);
+};
+```
+
+## Usage
+
+### Basic Permission Check
+
+```typescript org-project.controller.ts
+import { Controller, Get, Post, Delete } from '@nestjs/common';
+import { MemberHasPermission, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('org/projects')
+export class OrgProjectController {
+  @MemberHasPermission({ permissions: { project: ['create'] } })
+  @Post()
+  async createProject(@Session() session: UserSession) {
+    return this.projectService.create(session.session.activeOrganizationId);
+  }
+
+  @MemberHasPermission({ permissions: { project: ['update'] } })
+  @Post(':id')
+  async updateProject() {
+    return this.projectService.update();
+  }
+
+  @MemberHasPermission({ permissions: { project: ['delete'] } })
+  @Delete(':id')
+  async deleteProject() {
+    return this.projectService.delete();
+  }
+}
+```
+
+### Multiple Permissions
+
+```typescript
+import { Controller, Post } from '@nestjs/common';
+import { MemberHasPermission } from '@thallesp/nestjs-better-auth';
+
+@Controller('org/resources')
+export class OrgResourceController {
+  @MemberHasPermission({
+    permissions: {
+      project: ['create'],
+      organization: ['update'],
+    },
+  })
+  @Post('special')
+  async createSpecialResource() {
+    // Member needs both permissions in their organization
+    return this.resourceService.create();
+  }
+}
+```
+
+### Controller-Level
+
+```typescript
+import { Controller, Get, Post } from '@nestjs/common';
+import { MemberHasPermission } from '@thallesp/nestjs-better-auth';
+
+@MemberHasPermission({ permissions: { project: ['update'] } })
+@Controller('org/admin')
+export class OrgAdminController {
+  // All routes require project:update permission in active organization
+  
+  @Get('settings')
+  async getSettings() {
+    return this.settingsService.get();
+  }
+
+  @Post('settings')
+  async updateSettings() {
+    return this.settingsService.update();
+  }
+}
+```
+
+## Prerequisites
+
+<Steps>
+  <Step title="Configure Organization Plugin">
+    Add the organization plugin with access control to your Better Auth configuration:
+    
+    ```typescript auth.ts
+    import { betterAuth } from 'better-auth';
+    import { organization } from 'better-auth/plugins/organization';
+    import { createAccessControl } from 'better-auth/plugins/access';
+
+    // Define permission schema
+    const statement = {
+      project: ['create', 'share', 'update', 'delete'],
+      sale: ['create', 'read', 'update', 'delete'],
+      organization: ['update', 'delete'],
+    } as const;
+
+    const ac = createAccessControl(statement);
+
+    // Define organization roles with permissions
+    const editor = ac.newRole({
+      project: ['create', 'update'],
+    });
+
+    const admin = ac.newRole({
+      project: ['create', 'update', 'delete'],
+      organization: ['update'],
+    });
+
+    export const auth = betterAuth({
+      plugins: [
+        organization({
+          ac,
+          roles: {
+            editor,
+            admin,
+          },
+        }),
+      ],
+    });
+    ```
+  </Step>
+  
+  <Step title="Set Active Organization">
+    Users must have an active organization in their session:
+    
+    ```typescript
+    await auth.api.setActiveOrganization({
+      organizationId: 'org-123',
+    });
+    ```
+  </Step>
+</Steps>
+
+## Authorization Logic
+
+From [src/auth-guard.ts:206-221](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L206-L221):
+
+```typescript src/auth-guard.ts lines
+const memberPermissionCheck = this.reflector.getAllAndOverride<
+  | {
+      permissions: Record<string, string[]>;
+    }
+  | undefined
+>('MEMBER_HAS_PERMISSION', [context.getHandler(), context.getClass()]);
+
+if (memberPermissionCheck) {
+  const hasMemberPermission = await this.checkMemberPermission(
+    session,
+    headers,
+    memberPermissionCheck,
+  );
+  if (!hasMemberPermission)
+    throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+}
+```
+
+The check requires an active organization from [src/auth-guard.ts:423-427](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L423-L427):
+
+```typescript src/auth-guard.ts lines
+const activeOrgId = session.session?.activeOrganizationId;
+if (!activeOrgId) {
+  return false;
+}
+```
+
+## Error Response
+
+If the member doesn't have the required permissions or no active organization:
+
+```json
+{
+  "statusCode": 403,
+  "message": "Forbidden",
+  "error": "Forbidden"
+}
+```
+
+## Difference from @UserHasPermission()
+
+| Decorator | Scope | Requires Active Org | Use Case |
+|-----------|-------|---------------------|----------|
+| `@UserHasPermission()` | System-level | No | Admin panel, global resources |
+| `@MemberHasPermission()` | Organization-level | Yes | Organization-scoped resources |
+
+## PermissionCheck Type
+
+```typescript
+type PermissionCheck = Record<string, string[]>;
+```
+
+Example:
+
+```typescript
+const permissions: PermissionCheck = {
+  project: ['create', 'update'],
+  organization: ['update'],
+};
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="UserHasPermission" icon="user-shield" href="/api/decorators/user-has-permission">
+    System-level permission-based access
+  </Card>
+  <Card title="Permission-Based Access" icon="key" href="/authorization/permission-based-access">
+    Complete guide to permissions
+  </Card>
+  <Card title="OrgRoles" icon="building" href="/api/decorators/org-roles">
+    Organization role-based access
+  </Card>
+</CardGroup>

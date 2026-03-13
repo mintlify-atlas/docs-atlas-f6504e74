@@ -1,0 +1,469 @@
+---
+title: GraphQL Authentication
+description: Secure GraphQL resolvers with Better Auth authentication in your NestJS application
+---
+
+NestJS Better Auth provides seamless authentication for GraphQL resolvers using the same guards and decorators as REST endpoints. The global `AuthGuard` automatically protects all queries and mutations unless explicitly allowed.
+
+## Quick Start
+
+<Steps>
+  <Step title="Install GraphQL Dependencies">
+    Install the required GraphQL packages:
+
+    ```bash
+    npm install @nestjs/graphql @nestjs/apollo @apollo/server graphql
+    ```
+  </Step>
+
+  <Step title="Configure GraphQL Module">
+    Set up the GraphQL module in your app:
+
+    ```ts app.module.ts
+    import { Module } from "@nestjs/common";
+    import { GraphQLModule } from "@nestjs/graphql";
+    import { ApolloDriver, ApolloDriverConfig } from "@nestjs/apollo";
+    import { AuthModule } from "@thallesp/nestjs-better-auth";
+    import { auth } from "./auth";
+
+    @Module({
+      imports: [
+        AuthModule.forRoot({ auth }),
+        GraphQLModule.forRoot<ApolloDriverConfig>({
+          driver: ApolloDriver,
+          autoSchemaFile: true,
+          playground: true,
+        }),
+      ],
+    })
+    export class AppModule {}
+    ```
+  </Step>
+
+  <Step title="Create a Resolver">
+    Create a resolver with authentication:
+
+    ```ts resolvers/user.resolver.ts
+    import { Resolver, Query } from "@nestjs/graphql";
+    import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+    @Resolver()
+    export class UserResolver {
+      @Query(() => String)
+      me(@Session() session: UserSession) {
+        // Global guard ensures authentication
+        return session.user.name;
+      }
+    }
+    ```
+  </Step>
+</Steps>
+
+<Info>
+  The global `AuthGuard` automatically protects all GraphQL queries and mutations. No need to manually apply guards unless you want route-specific behavior.
+</Info>
+
+## Public Queries
+
+Use `@AllowAnonymous()` to allow unauthenticated access:
+
+```ts resolvers/content.resolver.ts
+import { Resolver, Query } from "@nestjs/graphql";
+import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
+
+@Resolver()
+export class ContentResolver {
+  @AllowAnonymous()
+  @Query(() => String)
+  publicHello() {
+    return "Hello, World!";
+  }
+}
+```
+
+## Optional Authentication
+
+Use `@OptionalAuth()` for queries that work with or without authentication:
+
+```ts resolvers/feed.resolver.ts
+import { Resolver, Query, ObjectType, Field } from "@nestjs/graphql";
+import { OptionalAuth, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@ObjectType()
+class AuthStatus {
+  @Field()
+  authenticated!: boolean;
+
+  @Field(() => String, { nullable: true })
+  userId?: string;
+}
+
+@Resolver()
+export class FeedResolver {
+  @OptionalAuth()
+  @Query(() => AuthStatus)
+  optionalAuthenticated(@Session() session: UserSession) {
+    return {
+      authenticated: !!session,
+      userId: session?.user?.id,
+    };
+  }
+}
+```
+
+## Accessing Session Data
+
+Use the `@Session()` decorator to access user data:
+
+```ts resolvers/profile.resolver.ts
+import { Resolver, Query, ObjectType, Field } from "@nestjs/graphql";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@ObjectType()
+class UserProfile {
+  @Field()
+  userId!: string;
+
+  @Field()
+  email!: string;
+
+  @Field()
+  name!: string;
+}
+
+@Resolver()
+export class ProfileResolver {
+  @Query(() => UserProfile)
+  profile(@Session() session: UserSession) {
+    return {
+      userId: session.user.id,
+      email: session.user.email,
+      name: session.user.name,
+    };
+  }
+}
+```
+
+## Role-Based Access
+
+Protect queries with role requirements:
+
+```ts resolvers/admin.resolver.ts
+import { Resolver, Query } from "@nestjs/graphql";
+import { Roles } from "@thallesp/nestjs-better-auth";
+
+@Resolver()
+export class AdminResolver {
+  @Roles(["admin"])
+  @Query(() => String)
+  adminDashboard() {
+    return "Admin dashboard data";
+  }
+
+  @Roles(["admin", "moderator"])
+  @Query(() => String)
+  moderatorPanel() {
+    return "Moderator panel data";
+  }
+}
+```
+
+## Mutations
+
+Mutations work the same way as queries:
+
+```ts resolvers/post.resolver.ts
+import { Resolver, Mutation, Args } from "@nestjs/graphql";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Resolver()
+export class PostResolver {
+  @Mutation(() => String)
+  createPost(
+    @Session() session: UserSession,
+    @Args("title") title: string,
+    @Args("content") content: string,
+  ) {
+    // Create post with authenticated user
+    return `Post created by ${session.user.name}: ${title}`;
+  }
+}
+```
+
+## Field Resolvers
+
+Access session in field resolvers:
+
+```ts resolvers/user.resolver.ts
+import { Resolver, ResolveField, Parent, ObjectType, Field } from "@nestjs/graphql";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@ObjectType()
+class User {
+  @Field()
+  id!: string;
+
+  @Field()
+  name!: string;
+
+  @Field()
+  isMe!: boolean;
+}
+
+@Resolver(() => User)
+export class UserResolver {
+  @ResolveField(() => Boolean)
+  isMe(
+    @Parent() user: User,
+    @Session() session: UserSession,
+  ) {
+    return user.id === session.user.id;
+  }
+}
+```
+
+## GraphQL Context
+
+Access session from GraphQL context:
+
+```ts resolvers/context-example.resolver.ts
+import { Resolver, Query, Context } from "@nestjs/graphql";
+import type { UserSession } from "@thallesp/nestjs-better-auth";
+
+interface GraphQLContext {
+  req: {
+    session: UserSession;
+    user: UserSession["user"];
+  };
+}
+
+@Resolver()
+export class ContextExampleResolver {
+  @Query(() => String)
+  fromContext(@Context() context: GraphQLContext) {
+    return context.req.session.user.name;
+  }
+}
+```
+
+<Note>
+  The `@Session()` decorator is preferred over context access as it provides better type safety and works consistently across REST, GraphQL, and WebSocket.
+</Note>
+
+## Complete Example
+
+Here's a complete resolver from the test suite:
+
+```ts test-resolver.ts
+import { Resolver, Query, ObjectType, Field } from "@nestjs/graphql";
+import { AllowAnonymous, OptionalAuth, Roles } from "@thallesp/nestjs-better-auth";
+import { Session } from "@thallesp/nestjs-better-auth";
+import type { UserSession } from "@thallesp/nestjs-better-auth";
+
+@ObjectType()
+class ProtectedUserIdResult {
+  @Field({ nullable: true })
+  userId?: string;
+}
+
+@ObjectType()
+class OptionalAuthenticatedResult {
+  @Field()
+  authenticated!: boolean;
+
+  @Field(() => String, { nullable: true })
+  userId?: string;
+}
+
+@Resolver()
+export class TestResolver {
+  @AllowAnonymous()
+  @Query(() => String)
+  publicHello(): string {
+    return "ok";
+  }
+
+  @OptionalAuth()
+  @Query(() => OptionalAuthenticatedResult)
+  optionalAuthenticated(@Session() session: UserSession) {
+    return {
+      authenticated: !!session,
+      userId: session?.user?.id,
+    };
+  }
+
+  @Roles(["admin"])
+  @Query(() => String)
+  adminProtected(): string {
+    return "admin ok";
+  }
+
+  @Roles(["admin", "moderator"])
+  @Query(() => String)
+  adminModeratorProtected(): string {
+    return "admin or moderator ok";
+  }
+
+  @Query(() => ProtectedUserIdResult)
+  protectedUserId(@Session() session: UserSession) {
+    return {
+      userId: session?.user?.id,
+    };
+  }
+}
+```
+
+## Testing GraphQL
+
+Test GraphQL authentication with supertest:
+
+```ts graphql-auth.e2e.test.ts
+import request from "supertest";
+import { faker } from "@faker-js/faker";
+
+it("should require auth for protected query", async () => {
+  const response = await request(app.getHttpServer())
+    .post("/graphql")
+    .set("Content-Type", "application/json")
+    .send({ query: "{ protectedUserId { userId } }" })
+    .expect(200);
+
+  expect(Array.isArray(response.body?.errors)).toBe(true);
+});
+
+it("should resolve protected query with auth", async () => {
+  const signUp = await auth.api.signUpEmail({
+    body: {
+      name: faker.person.fullName(),
+      email: faker.internet.email(),
+      password: faker.internet.password({ length: 10 }),
+    },
+  });
+
+  const response = await request(app.getHttpServer())
+    .post("/graphql")
+    .set("Content-Type", "application/json")
+    .set("Authorization", `Bearer ${signUp.token}`)
+    .send({ query: "{ protectedUserId { userId } }" })
+    .expect(200);
+
+  expect(response.body?.data?.protectedUserId).toMatchObject({
+    userId: signUp.user.id,
+  });
+});
+```
+
+## GraphQL Playground Authentication
+
+Authenticate in GraphQL Playground by setting HTTP headers:
+
+```json
+{
+  "Authorization": "Bearer your-token-here"
+}
+```
+
+Or use cookies by enabling credentials:
+
+```ts app.module.ts
+GraphQLModule.forRoot<ApolloDriverConfig>({
+  driver: ApolloDriver,
+  autoSchemaFile: true,
+  playground: {
+    settings: {
+      "request.credentials": "include", // Include cookies
+    },
+  },
+})
+```
+
+## Error Handling
+
+Authentication errors in GraphQL return standard error responses:
+
+```json
+{
+  "errors": [
+    {
+      "message": "Forbidden resource",
+      "extensions": {
+        "code": "FORBIDDEN"
+      }
+    }
+  ],
+  "data": null
+}
+```
+
+## Best Practices
+
+<Card title="Use @Session() Decorator" icon="at">
+  Prefer `@Session()` over accessing context directly for better type safety and consistency.
+</Card>
+
+<Card title="Define ObjectTypes" icon="shapes">
+  Always define return types with `@ObjectType()` for better schema generation and type safety.
+</Card>
+
+<Card title="Test Authentication" icon="flask">
+  Write tests for public, protected, and optional auth queries to ensure correct guard behavior.
+</Card>
+
+<Card title="Handle Null Sessions" icon="shield-check">
+  With `@OptionalAuth()`, always check if the session exists before accessing user data.
+</Card>
+
+## Common Patterns
+
+<CodeGroup>
+```ts Protected Query
+@Query(() => String)
+protectedData(@Session() session: UserSession) {
+  return `Hello ${session.user.name}`;
+}
+```
+
+```ts Public Query
+@AllowAnonymous()
+@Query(() => String)
+publicData() {
+  return "Public data";
+}
+```
+
+```ts Optional Auth Query
+@OptionalAuth()
+@Query(() => String)
+optionalData(@Session() session: UserSession) {
+  if (session) {
+    return `Hello ${session.user.name}`;
+  }
+  return "Hello guest";
+}
+```
+
+```ts Role-Protected Query
+@Roles(["admin"])
+@Query(() => String)
+adminData() {
+  return "Admin-only data";
+}
+```
+</CodeGroup>
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Guards" icon="shield" href="/core/auth-guard">
+    Learn about authentication guards
+  </Card>
+  <Card title="WebSockets" icon="plug" href="/advanced/websockets">
+    Secure WebSocket gateways
+  </Card>
+  <Card title="Decorators" icon="at" href="/authentication/decorators">
+    Explore all available decorators
+  </Card>
+  <Card title="NestJS GraphQL Docs" icon="book" href="https://docs.nestjs.com/graphql/quick-start">
+    Official NestJS GraphQL documentation
+  </Card>
+</CardGroup>

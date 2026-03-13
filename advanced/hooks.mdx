@@ -1,0 +1,382 @@
+---
+title: Hooks
+description: Create custom hooks that integrate with NestJS's dependency injection system
+---
+
+Hooks allow you to execute custom logic before or after Better Auth route handlers. Unlike Better Auth's native hooks, NestJS Better Auth hooks integrate seamlessly with NestJS's dependency injection system, allowing you to inject services and use the full power of the NestJS framework.
+
+## Prerequisites
+
+<Warning>
+  To use `@Hook`, `@BeforeHook`, or `@AfterHook` decorators, you **must** set `hooks: {}` (empty object) in your `betterAuth()` config.
+  
+  You can still add your own Better Auth hooks alongside NestJS hooks; `hooks: {}` is just the minimum required for the module to extend the hooks configuration.
+</Warning>
+
+Minimal Better Auth setup with hooks enabled:
+
+```ts auth.ts
+import { betterAuth } from "better-auth";
+
+export const auth = betterAuth({
+  basePath: "/api/auth",
+  database: {
+    // your database config
+  },
+  // Minimum required to use NestJS hooks
+  hooks: {},
+});
+```
+
+## Hook Decorators
+
+NestJS Better Auth provides three decorators for creating hooks:
+
+| Decorator | Description |
+|-----------|-------------|
+| `@Hook()` | Class decorator that marks a provider as containing hook methods |
+| `@BeforeHook(path)` | Method decorator that runs before a specific auth route |
+| `@AfterHook(path)` | Method decorator that runs after a specific auth route |
+
+## Creating a Hook
+
+<Steps>
+  <Step title="Create a Hook Class">
+    Create a class decorated with `@Hook()` and `@Injectable()`:
+
+    ```ts hooks/sign-up.hook.ts
+    import { Injectable } from "@nestjs/common";
+    import {
+      BeforeHook,
+      Hook,
+      AuthHookContext,
+    } from "@thallesp/nestjs-better-auth";
+    import { SignUpService } from "./sign-up.service";
+
+    @Hook()
+    @Injectable()
+    export class SignUpHook {
+      constructor(private readonly signUpService: SignUpService) {}
+
+      @BeforeHook("/sign-up/email")
+      async handle(ctx: AuthHookContext) {
+        // Custom logic like enforcing email domain registration
+        // Can throw APIError if validation fails
+        await this.signUpService.execute(ctx);
+      }
+    }
+    ```
+  </Step>
+
+  <Step title="Register the Hook">
+    Add your hook as a provider in any module:
+
+    ```ts app.module.ts
+    import { Module } from "@nestjs/common";
+    import { AuthModule } from "@thallesp/nestjs-better-auth";
+    import { SignUpHook } from "./hooks/sign-up.hook";
+    import { SignUpService } from "./sign-up.service";
+    import { auth } from "./auth";
+
+    @Module({
+      imports: [AuthModule.forRoot({ auth })],
+      providers: [SignUpHook, SignUpService],
+    })
+    export class AppModule {}
+    ```
+  </Step>
+</Steps>
+
+## Hook Context
+
+The `AuthHookContext` parameter provides access to request details and allows you to modify the response:
+
+```ts
+export type AuthHookContext = {
+  request: Request;
+  context: {
+    // Better Auth context
+  };
+};
+```
+
+## Before Hooks
+
+Before hooks execute before Better Auth processes the request. They're ideal for:
+
+- **Input validation**: Enforce custom validation rules
+- **Email domain restrictions**: Limit sign-ups to specific domains
+- **Rate limiting**: Implement custom rate limiting logic
+- **Logging**: Track authentication attempts
+
+<CodeGroup>
+```ts Domain Restriction
+import { Injectable } from "@nestjs/common";
+import { Hook, BeforeHook, AuthHookContext } from "@thallesp/nestjs-better-auth";
+import { APIError } from "better-auth/api";
+
+@Hook()
+@Injectable()
+export class DomainRestrictionHook {
+  private readonly allowedDomains = ["company.com", "partner.com"];
+
+  @BeforeHook("/sign-up/email")
+  async validateDomain(ctx: AuthHookContext) {
+    const email = ctx.request.body.email;
+    const domain = email.split("@")[1];
+
+    if (!this.allowedDomains.includes(domain)) {
+      throw new APIError("FORBIDDEN", {
+        message: `Email domain ${domain} is not allowed`,
+      });
+    }
+  }
+}
+```
+
+```ts Audit Logging
+import { Injectable, Logger } from "@nestjs/common";
+import { Hook, BeforeHook, AuthHookContext } from "@thallesp/nestjs-better-auth";
+
+@Hook()
+@Injectable()
+export class AuditLogHook {
+  private readonly logger = new Logger(AuditLogHook.name);
+
+  @BeforeHook("/sign-in/email")
+  async logSignIn(ctx: AuthHookContext) {
+    this.logger.log(`Sign-in attempt for: ${ctx.request.body.email}`);
+  }
+
+  @BeforeHook("/sign-up/email")
+  async logSignUp(ctx: AuthHookContext) {
+    this.logger.log(`New user registration: ${ctx.request.body.email}`);
+  }
+}
+```
+</CodeGroup>
+
+## After Hooks
+
+After hooks execute after Better Auth processes the request. They're ideal for:
+
+- **Post-registration tasks**: Send welcome emails, create related records
+- **Analytics**: Track successful authentication events
+- **Webhooks**: Notify external services of auth events
+- **User onboarding**: Initialize user preferences or settings
+
+<CodeGroup>
+```ts Welcome Email
+import { Injectable } from "@nestjs/common";
+import { Hook, AfterHook, AuthHookContext } from "@thallesp/nestjs-better-auth";
+import { EmailService } from "./email.service";
+
+@Hook()
+@Injectable()
+export class WelcomeEmailHook {
+  constructor(private readonly emailService: EmailService) {}
+
+  @AfterHook("/sign-up/email")
+  async sendWelcomeEmail(ctx: AuthHookContext) {
+    const { email, name } = ctx.request.body;
+    
+    await this.emailService.sendWelcome({
+      to: email,
+      name,
+    });
+  }
+}
+```
+
+```ts User Profile Setup
+import { Injectable } from "@nestjs/common";
+import { Hook, AfterHook, AuthHookContext } from "@thallesp/nestjs-better-auth";
+import { UserProfileService } from "./user-profile.service";
+
+@Hook()
+@Injectable()
+export class ProfileSetupHook {
+  constructor(private readonly profileService: UserProfileService) {}
+
+  @AfterHook("/sign-up/email")
+  async createProfile(ctx: AuthHookContext) {
+    const { email, name } = ctx.request.body;
+    
+    // Create default user profile with preferences
+    await this.profileService.create({
+      email,
+      name,
+      preferences: {
+        theme: "light",
+        notifications: true,
+      },
+    });
+  }
+}
+```
+</CodeGroup>
+
+## Dependency Injection
+
+Hooks fully support NestJS dependency injection, allowing you to inject services, repositories, and other providers:
+
+```ts hooks/advanced-validation.hook.ts
+import { Injectable } from "@nestjs/common";
+import { Hook, BeforeHook, AuthHookContext } from "@thallesp/nestjs-better-auth";
+import { UserRepository } from "../repositories/user.repository";
+import { BlacklistService } from "../services/blacklist.service";
+import { APIError } from "better-auth/api";
+
+@Hook()
+@Injectable()
+export class AdvancedValidationHook {
+  constructor(
+    private readonly userRepo: UserRepository,
+    private readonly blacklist: BlacklistService,
+  ) {}
+
+  @BeforeHook("/sign-up/email")
+  async validateUser(ctx: AuthHookContext) {
+    const { email } = ctx.request.body;
+
+    // Check if email is blacklisted
+    const isBlacklisted = await this.blacklist.isBlacklisted(email);
+    if (isBlacklisted) {
+      throw new APIError("FORBIDDEN", {
+        message: "This email address is not allowed",
+      });
+    }
+
+    // Check for existing user with custom logic
+    const existingUser = await this.userRepo.findByEmail(email);
+    if (existingUser?.isSuspended) {
+      throw new APIError("FORBIDDEN", {
+        message: "Account suspended",
+      });
+    }
+  }
+}
+```
+
+## Multiple Hooks
+
+You can create multiple hooks for the same route. They execute in registration order:
+
+```ts app.module.ts
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { DomainRestrictionHook } from "./hooks/domain-restriction.hook";
+import { AuditLogHook } from "./hooks/audit-log.hook";
+import { WelcomeEmailHook } from "./hooks/welcome-email.hook";
+import { auth } from "./auth";
+
+@Module({
+  imports: [AuthModule.forRoot({ auth })],
+  providers: [
+    // Before hooks execute in order
+    AuditLogHook,          // Runs first
+    DomainRestrictionHook, // Runs second
+    // After hooks execute in order
+    WelcomeEmailHook,      // Runs after auth processing
+  ],
+})
+export class AppModule {}
+```
+
+## Error Handling
+
+Throw `APIError` from Better Auth to return proper error responses:
+
+```ts
+import { APIError } from "better-auth/api";
+
+@BeforeHook("/sign-up/email")
+async validateEmail(ctx: AuthHookContext) {
+  if (!this.isValidEmail(ctx.request.body.email)) {
+    throw new APIError("BAD_REQUEST", {
+      message: "Invalid email format",
+    });
+  }
+}
+```
+
+<Accordion title="Available APIError Codes">
+  - `BAD_REQUEST`: 400 - Invalid request data
+  - `UNAUTHORIZED`: 401 - Authentication failed
+  - `FORBIDDEN`: 403 - Access denied
+  - `NOT_FOUND`: 404 - Resource not found
+  - `INTERNAL_SERVER_ERROR`: 500 - Server error
+</Accordion>
+
+## Testing Hooks
+
+Test your hooks using NestJS's testing utilities:
+
+```ts sign-up.hook.spec.ts
+import { Test } from "@nestjs/testing";
+import { SignUpHook } from "./sign-up.hook";
+import { SignUpService } from "./sign-up.service";
+
+describe("SignUpHook", () => {
+  let hook: SignUpHook;
+  let service: SignUpService;
+
+  beforeEach(async () => {
+    const module = await Test.createTestingModule({
+      providers: [
+        SignUpHook,
+        {
+          provide: SignUpService,
+          useValue: {
+            execute: jest.fn(),
+          },
+        },
+      ],
+    }).compile();
+
+    hook = module.get(SignUpHook);
+    service = module.get(SignUpService);
+  });
+
+  it("should call service with context", async () => {
+    const ctx = {
+      request: {
+        body: { email: "test@example.com" },
+      },
+    } as any;
+
+    await hook.handle(ctx);
+
+    expect(service.execute).toHaveBeenCalledWith(ctx);
+  });
+});
+```
+
+## Best Practices
+
+<Card title="Keep Hooks Focused" icon="target">
+  Each hook should have a single responsibility. Create multiple hooks for different concerns instead of combining logic.
+</Card>
+
+<Card title="Handle Errors Gracefully" icon="shield-check">
+  Always throw `APIError` for user-facing errors. Log unexpected errors but don't expose internal details.
+</Card>
+
+<Card title="Avoid Heavy Operations" icon="gauge-high">
+  Hooks execute in the request cycle. For heavy operations (like sending emails), consider using a queue.
+</Card>
+
+<Card title="Test Thoroughly" icon="flask">
+  Hooks can prevent users from authenticating. Write comprehensive tests to avoid blocking legitimate users.
+</Card>
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Guards" icon="shield" href="/core/auth-guard">
+    Learn about protecting routes with guards
+  </Card>
+  <Card title="Decorators" icon="at" href="/authentication/decorators">
+    Explore all available decorators
+  </Card>
+</CardGroup>

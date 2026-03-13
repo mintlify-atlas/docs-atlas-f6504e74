@@ -1,0 +1,399 @@
+---
+title: WebSocket Authentication
+description: Secure WebSocket gateways with Better Auth authentication in your NestJS application
+---
+
+NestJS Better Auth provides seamless authentication for WebSocket gateways using the same decorators and guards as REST and GraphQL endpoints. Protect real-time connections with the same authentication system used throughout your application.
+
+## Quick Start
+
+<Steps>
+  <Step title="Create a WebSocket Gateway">
+    Create a gateway with the `@WebSocketGateway()` decorator:
+
+    ```ts gateways/chat.gateway.ts
+    import { WebSocketGateway, SubscribeMessage, WebSocketServer } from "@nestjs/websockets";
+    import { UseGuards } from "@nestjs/common";
+    import { AuthGuard, Session, UserSession } from "@thallesp/nestjs-better-auth";
+    import { Server } from "socket.io";
+
+    @WebSocketGateway({
+      path: "/ws",
+      namespace: "chat",
+      cors: { origin: "*" },
+    })
+    @UseGuards(AuthGuard) // Apply AuthGuard to all messages
+    export class ChatGateway {
+      @WebSocketServer()
+      server: Server;
+    }
+    ```
+  </Step>
+
+  <Step title="Add Message Handlers">
+    Add message handlers with authentication:
+
+    ```ts gateways/chat.gateway.ts
+    @SubscribeMessage("sendMessage")
+    handleMessage(@Session() session: UserSession, payload: any) {
+      // User is authenticated, session is available
+      this.server.emit("newMessage", {
+        from: session.user.name,
+        message: payload.message,
+      });
+    }
+    ```
+  </Step>
+
+  <Step title="Connect from Client">
+    Connect from your client with authentication:
+
+    ```ts client.ts
+    import { io } from "socket.io-client";
+
+    const socket = io("http://localhost:3000/chat", {
+      path: "/ws",
+      extraHeaders: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    socket.emit("sendMessage", { message: "Hello!" });
+    ```
+  </Step>
+</Steps>
+
+<Warning>
+  Unlike REST and GraphQL, the global `AuthGuard` is **not** automatically applied to WebSocket gateways. You must explicitly apply it using `@UseGuards(AuthGuard)` at the gateway or message handler level.
+</Warning>
+
+## Authentication Flow
+
+1. Client connects with authentication token in headers
+2. `AuthGuard` validates the token before each message
+3. Session is extracted and available via `@Session()` decorator
+4. Message handler executes with authenticated user context
+
+## Gateway Configuration
+
+### Apply Guard at Gateway Level
+
+Protect all messages in a gateway:
+
+```ts gateways/notifications.gateway.ts
+import { WebSocketGateway, SubscribeMessage } from "@nestjs/websockets";
+import { UseGuards } from "@nestjs/common";
+import { AuthGuard, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@WebSocketGateway({
+  path: "/ws",
+  namespace: "notifications",
+})
+@UseGuards(AuthGuard) // All messages require authentication
+export class NotificationsGateway {
+  @SubscribeMessage("subscribe")
+  handleSubscribe(@Session() session: UserSession) {
+    return { subscribed: true, userId: session.user.id };
+  }
+
+  @SubscribeMessage("unsubscribe")
+  handleUnsubscribe(@Session() session: UserSession) {
+    return { unsubscribed: true, userId: session.user.id };
+  }
+}
+```
+
+### Apply Guard at Message Level
+
+Protect specific messages:
+
+```ts gateways/game.gateway.ts
+import { WebSocketGateway, SubscribeMessage } from "@nestjs/websockets";
+import { UseGuards } from "@nestjs/common";
+import { AuthGuard, AllowAnonymous, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@WebSocketGateway({
+  path: "/ws",
+  namespace: "game",
+})
+export class GameGateway {
+  @SubscribeMessage("spectate")
+  @AllowAnonymous() // Public event, no authentication required
+  handleSpectate() {
+    return { mode: "spectator" };
+  }
+
+  @SubscribeMessage("joinGame")
+  @UseGuards(AuthGuard) // Requires authentication
+  handleJoinGame(@Session() session: UserSession) {
+    return { joined: true, playerId: session.user.id };
+  }
+}
+```
+
+## Allow Anonymous Access
+
+Use `@AllowAnonymous()` to allow unauthenticated connections:
+
+```ts gateways/public.gateway.ts
+import { WebSocketGateway, SubscribeMessage } from "@nestjs/websockets";
+import { UseGuards } from "@nestjs/common";
+import { AuthGuard, AllowAnonymous } from "@thallesp/nestjs-better-auth";
+
+@WebSocketGateway({
+  path: "/ws",
+  namespace: "public",
+})
+@UseGuards(AuthGuard)
+export class PublicGateway {
+  @SubscribeMessage("ping")
+  @AllowAnonymous() // No authentication required
+  handlePing() {
+    return { pong: true };
+  }
+}
+```
+
+## Optional Authentication
+
+Use `@OptionalAuth()` for messages that work with or without authentication:
+
+```ts gateways/feed.gateway.ts
+import { WebSocketGateway, SubscribeMessage } from "@nestjs/websockets";
+import { UseGuards } from "@nestjs/common";
+import { AuthGuard, OptionalAuth, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@WebSocketGateway({
+  path: "/ws",
+  namespace: "feed",
+})
+@UseGuards(AuthGuard)
+export class FeedGateway {
+  @SubscribeMessage("getFeed")
+  @OptionalAuth() // Works with or without auth
+  handleGetFeed(@Session() session: UserSession | undefined) {
+    if (session) {
+      // Return personalized feed
+      return { feed: "personalized", userId: session.user.id };
+    } else {
+      // Return public feed
+      return { feed: "public" };
+    }
+  }
+}
+```
+
+## Streaming Responses
+
+Use RxJS observables for streaming data:
+
+```ts gateways/stream.gateway.ts
+import { WebSocketGateway, SubscribeMessage, WsResponse } from "@nestjs/websockets";
+import { UseGuards } from "@nestjs/common";
+import { AuthGuard, Session, UserSession } from "@thallesp/nestjs-better-auth";
+import { from, map, Observable } from "rxjs";
+
+@WebSocketGateway({
+  path: "/ws",
+  namespace: "stream",
+})
+@UseGuards(AuthGuard)
+export class StreamGateway {
+  @SubscribeMessage("streamData")
+  handleStream(
+    @Session() session: UserSession,
+  ): Observable<WsResponse<string>> {
+    const data = `Hello ${session.user.name}!`;
+    
+    // Stream character by character
+    return from(data.split("")).pipe(
+      map((char) => ({ event: "streamData", data: char })),
+    );
+  }
+}
+```
+
+## Client Implementation
+
+### Connecting with Bearer Token
+
+```ts client.ts
+import { io } from "socket.io-client";
+
+const socket = io("http://localhost:3000/chat", {
+  path: "/ws",
+  extraHeaders: {
+    Authorization: `Bearer ${accessToken}`,
+  },
+});
+
+socket.on("connect", () => {
+  console.log("Connected to chat");
+});
+
+socket.on("exception", (error) => {
+  console.error("WebSocket error:", error);
+});
+```
+
+### Connecting with Cookies
+
+```ts client.ts
+import { io } from "socket.io-client";
+
+const socket = io("http://localhost:3000/chat", {
+  path: "/ws",
+  withCredentials: true, // Include cookies
+});
+```
+
+### Handling Authentication Errors
+
+```ts client.ts
+socket.on("exception", (error) => {
+  if (error.message === "UNAUTHORIZED") {
+    console.error("Authentication failed");
+    socket.disconnect();
+    // Redirect to login
+  }
+});
+```
+
+## Complete Example
+
+Here's a complete example from the test suite:
+
+```ts test-gateway.ts
+import {
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
+  WsResponse,
+} from "@nestjs/websockets";
+import { from, map, Observable } from "rxjs";
+import { Namespace } from "socket.io";
+import {
+  AllowAnonymous,
+  OptionalAuth,
+  Session,
+  type UserSession,
+} from "@thallesp/nestjs-better-auth";
+import { UseGuards } from "@nestjs/common";
+import { AuthGuard } from "@thallesp/nestjs-better-auth";
+
+@WebSocketGateway({
+  path: "/ws",
+  namespace: "test",
+  cors: {
+    origin: "*",
+  },
+})
+@UseGuards(AuthGuard)
+export class TestGateway {
+  @WebSocketServer()
+  namespace: Namespace;
+
+  @SubscribeMessage("anonymous")
+  @AllowAnonymous()
+  handleHello(): Observable<WsResponse<string>> {
+    const response = "Hello World!";
+    return from(response.split("")).pipe(
+      map((char) => ({ event: "anonymous", data: char })),
+    );
+  }
+
+  @SubscribeMessage("protected")
+  handleProtected(
+    @Session() session: UserSession,
+  ): Observable<WsResponse<string>> {
+    return from(session.user.name.split("")).pipe(
+      map((char) => ({ event: "protected", data: char })),
+    );
+  }
+
+  @OptionalAuth()
+  @SubscribeMessage("optional")
+  handleOptionalAuth(
+    @Session() session: UserSession,
+  ): Observable<WsResponse<string>> {
+    const message = session
+      ? `Hello authenticated user: ${session.user.name}`
+      : "Hello anonymous user";
+
+    return from(message.split("")).pipe(
+      map((char) => ({ event: "optional", data: char })),
+    );
+  }
+}
+```
+
+## Testing WebSockets
+
+Test WebSocket authentication with `socket.io-client`:
+
+```ts websocket-auth.e2e.test.ts
+import { io as ioc, type Socket as ClientSocket } from "socket.io-client";
+import { WsException } from "@nestjs/websockets";
+
+function waitFor(socket: ClientSocket, event: string) {
+  return new Promise((resolve) => {
+    socket.once(event, resolve);
+  });
+}
+
+it("should allow authenticated access to protected websocket event", async () => {
+  const signUp = await testSetup.auth.api.signUpEmail({
+    body: {
+      name: "Test User",
+      email: "test@example.com",
+      password: "password123",
+    },
+  });
+
+  const clientSocket = ioc(`http://localhost:${port}/test`, {
+    path: "/ws",
+    extraHeaders: {
+      Authorization: `Bearer ${signUp.token}`,
+    },
+  });
+
+  await waitFor(clientSocket, "connect");
+
+  clientSocket.emit("protected");
+
+  const response = await waitFor(clientSocket, "protected");
+  expect(response).toBe(signUp.user.name);
+});
+```
+
+## Best Practices
+
+<Card title="Always Apply AuthGuard" icon="shield">
+  Unlike REST routes, WebSocket gateways don't have a global guard. Always explicitly apply `@UseGuards(AuthGuard)`.
+</Card>
+
+<Card title="Handle Connection Errors" icon="triangle-exclamation">
+  WebSocket authentication errors emit an `exception` event. Handle them on the client to provide a good user experience.
+</Card>
+
+<Card title="Use CORS Carefully" icon="globe">
+  Configure CORS on your gateway to restrict which origins can connect.
+</Card>
+
+<Card title="Validate Tokens on Connection" icon="key">
+  Tokens are validated on each message. For long-lived connections, consider implementing token refresh.
+</Card>
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="Guards" icon="shield" href="/core/auth-guard">
+    Learn about authentication guards
+  </Card>
+  <Card title="GraphQL" icon="diagram-project" href="/advanced/graphql">
+    Secure GraphQL resolvers
+  </Card>
+  <Card title="Decorators" icon="at" href="/authentication/decorators">
+    Explore all available decorators
+  </Card>
+</CardGroup>

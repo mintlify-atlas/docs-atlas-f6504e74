@@ -1,0 +1,269 @@
+---
+title: "Hook Decorators"
+description: "Decorators for creating custom authentication hooks with NestJS DI"
+---
+
+## Overview
+
+Hook decorators allow you to create custom authentication hooks that integrate with NestJS's dependency injection system.
+
+## Decorators
+
+### @Hook()
+
+Class decorator that marks a provider as containing hook methods.
+
+```typescript
+const Hook: () => ClassDecorator
+```
+
+### @BeforeHook()
+
+Method decorator that registers a method to run before a specific auth route.
+
+```typescript
+const BeforeHook: (path?: `/${string}`) => CustomDecorator<symbol>
+```
+
+<ParamField path="path" type="string">
+  The auth route path (e.g., `/sign-up/email`). If omitted, runs before all routes.
+</ParamField>
+
+### @AfterHook()
+
+Method decorator that registers a method to run after a specific auth route.
+
+```typescript
+const AfterHook: (path?: `/${string}`) => CustomDecorator<symbol>
+```
+
+<ParamField path="path" type="string">
+  The auth route path (e.g., `/sign-up/email`). If omitted, runs after all routes.
+</ParamField>
+
+## Implementation
+
+From [src/decorators.ts:173-187](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L173-L187):
+
+```typescript src/decorators.ts lines
+export const BeforeHook = (path?: `/${string}`): CustomDecorator<symbol> =>
+  SetMetadata(BEFORE_HOOK_KEY, path);
+
+export const AfterHook = (path?: `/${string}`): CustomDecorator<symbol> =>
+  SetMetadata(AFTER_HOOK_KEY, path);
+
+export const Hook = (): ClassDecorator => SetMetadata(HOOK_KEY, true);
+```
+
+## Usage
+
+### Basic Hook
+
+```typescript hooks/sign-up.hook.ts
+import { Injectable } from '@nestjs/common';
+import { Hook, BeforeHook, AuthHookContext } from '@thallesp/nestjs-better-auth';
+import { SignUpService } from './sign-up.service';
+
+@Hook()
+@Injectable()
+export class SignUpHook {
+  constructor(private readonly signUpService: SignUpService) {}
+
+  @BeforeHook('/sign-up/email')
+  async validateEmail(ctx: AuthHookContext) {
+    const email = ctx.body?.email;
+    if (!email.endsWith('@company.com')) {
+      throw new Error('Only company emails allowed');
+    }
+  }
+}
+```
+
+### After Hook
+
+```typescript hooks/sign-up.hook.ts
+import { Injectable } from '@nestjs/common';
+import { Hook, AfterHook, AuthHookContext } from '@thallesp/nestjs-better-auth';
+import { WelcomeEmailService } from './welcome-email.service';
+
+@Hook()
+@Injectable()
+export class SignUpHook {
+  constructor(private readonly emailService: WelcomeEmailService) {}
+
+  @AfterHook('/sign-up/email')
+  async sendWelcomeEmail(ctx: AuthHookContext) {
+    const email = ctx.body?.email;
+    await this.emailService.send(email);
+  }
+}
+```
+
+### Multiple Hooks in One Class
+
+```typescript hooks/auth.hook.ts
+import { Injectable } from '@nestjs/common';
+import { Hook, BeforeHook, AfterHook, AuthHookContext } from '@thallesp/nestjs-better-auth';
+import { AuditService } from './audit.service';
+import { NotificationService } from './notification.service';
+
+@Hook()
+@Injectable()
+export class AuthHook {
+  constructor(
+    private readonly auditService: AuditService,
+    private readonly notificationService: NotificationService,
+  ) {}
+
+  @BeforeHook('/sign-in/email')
+  async logSignInAttempt(ctx: AuthHookContext) {
+    await this.auditService.logAttempt('sign-in', ctx.body?.email);
+  }
+
+  @AfterHook('/sign-in/email')
+  async notifySignIn(ctx: AuthHookContext) {
+    await this.notificationService.send(ctx.body?.email, 'New sign in');
+  }
+
+  @AfterHook('/sign-out')
+  async logSignOut(ctx: AuthHookContext) {
+    await this.auditService.log('sign-out');
+  }
+}
+```
+
+### Global Hook (No Path)
+
+```typescript hooks/global.hook.ts
+import { Injectable } from '@nestjs/common';
+import { Hook, BeforeHook, AuthHookContext } from '@thallesp/nestjs-better-auth';
+import { RateLimitService } from './rate-limit.service';
+
+@Hook()
+@Injectable()
+export class GlobalHook {
+  constructor(private readonly rateLimitService: RateLimitService) {}
+
+  @BeforeHook() // No path - runs before ALL auth routes
+  async checkRateLimit(ctx: AuthHookContext) {
+    await this.rateLimitService.check(ctx.request);
+  }
+}
+```
+
+## Module Registration
+
+Register your hook providers in a module:
+
+```typescript app.module.ts
+import { Module } from '@nestjs/common';
+import { AuthModule } from '@thallesp/nestjs-better-auth';
+import { SignUpHook } from './hooks/sign-up.hook';
+import { SignUpService } from './sign-up.service';
+import { auth } from './auth';
+
+@Module({
+  imports: [AuthModule.forRoot({ auth })],
+  providers: [SignUpHook, SignUpService],
+})
+export class AppModule {}
+```
+
+## Prerequisites
+
+<Warning>
+  You MUST set `hooks: {}` (empty object) in your Better Auth configuration to use hook decorators.
+</Warning>
+
+```typescript auth.ts
+import { betterAuth } from 'better-auth';
+
+export const auth = betterAuth({
+  basePath: '/api/auth',
+  hooks: {}, // Required for NestJS hooks
+});
+```
+
+## AuthHookContext Type
+
+The context object passed to hook methods:
+
+```typescript
+type AuthHookContext = Parameters<
+  Parameters<typeof createAuthMiddleware>[0]
+>[0];
+```
+
+<ResponseField name="context" type="AuthHookContext">
+  <Expandable title="properties">
+    <ResponseField name="path" type="string">
+      The auth route path (e.g., `/sign-up/email`)
+    </ResponseField>
+    
+    <ResponseField name="request" type="Request">
+      The incoming request object
+    </ResponseField>
+    
+    <ResponseField name="body" type="any">
+      Parsed request body
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+## Error Handling
+
+Throw errors from hooks to reject the authentication request:
+
+```typescript
+@BeforeHook('/sign-up/email')
+async validateDomain(ctx: AuthHookContext) {
+  const email = ctx.body?.email;
+  if (!email.endsWith('@approved-domain.com')) {
+    throw new Error('Email domain not allowed');
+  }
+}
+```
+
+## Hook Execution Flow
+
+From [src/auth-module.ts:229-253](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-module.ts#L229-L253):
+
+```typescript src/auth-module.ts lines
+private setupHooks(
+  providerMethod: (...args: unknown[]) => unknown,
+  providerClass: { new (...args: unknown[]): unknown },
+) {
+  if (!this.options.auth.options.hooks) return;
+
+  for (const { metadataKey, hookType } of HOOKS) {
+    const hasHook = Reflect.hasMetadata(metadataKey, providerMethod);
+    if (!hasHook) continue;
+
+    const hookPath = Reflect.getMetadata(metadataKey, providerMethod);
+
+    const originalHook = this.options.auth.options.hooks[hookType];
+    this.options.auth.options.hooks[hookType] = createAuthMiddleware(
+      async (ctx) => {
+        if (originalHook) {
+          await originalHook(ctx);
+        }
+
+        if (hookPath && hookPath !== ctx.path) return;
+
+        await providerMethod.apply(providerClass, [ctx]);
+      },
+    );
+  }
+}
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Hooks Guide" icon="code" href="/advanced/hooks">
+    Complete guide to using hooks
+  </Card>
+  <Card title="AuthHookContext Type" icon="brackets-curly" href="/api/types">
+    Context type definition
+  </Card>
+</CardGroup>

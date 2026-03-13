@@ -1,0 +1,550 @@
+---
+title: Session Decorator
+description: Access authenticated user session data with the @Session() parameter decorator
+icon: user
+---
+
+## Overview
+
+The `@Session()` decorator is a parameter decorator that extracts the user session from the request, providing easy access to authenticated user data in controller methods and GraphQL resolvers.
+
+<Info>
+  The `@Session()` decorator works seamlessly across **HTTP**, **GraphQL**, and **WebSocket** execution contexts.
+</Info>
+
+## Implementation
+
+The decorator is implemented using NestJS's `createParamDecorator` factory:
+
+```typescript src/decorators.ts
+import { createParamDecorator } from "@nestjs/common";
+import type { ExecutionContext } from "@nestjs/common";
+import { getRequestFromContext } from "./utils";
+
+export const Session: ReturnType<typeof createParamDecorator> =
+  createParamDecorator(
+    async (_data: unknown, context: ExecutionContext): Promise<unknown> => {
+      const request = await getRequestFromContext(context);
+      return request.session;
+    },
+  );
+```
+
+## Basic Usage
+
+### HTTP Controllers
+
+Use `@Session()` to access the authenticated user's session in your HTTP controllers:
+
+```typescript user.controller.ts
+import { Controller, Get } from "@nestjs/common";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+export class UserController {
+  @Get("me")
+  async getProfile(@Session() session: UserSession) {
+    return {
+      id: session.user.id,
+      name: session.user.name,
+      email: session.user.email,
+    };
+  }
+
+  @Get("settings")
+  async getSettings(@Session() session: UserSession) {
+    // Access user data from the session
+    return {
+      userId: session.user.id,
+      preferences: await this.getUserPreferences(session.user.id),
+    };
+  }
+}
+```
+
+### GraphQL Resolvers
+
+The decorator works identically in GraphQL resolvers:
+
+```typescript user.resolver.ts
+import { Resolver, Query, Mutation, Args } from "@nestjs/graphql";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Resolver(() => User)
+export class UserResolver {
+  @Query(() => User)
+  async me(@Session() session: UserSession) {
+    return session.user;
+  }
+
+  @Mutation(() => User)
+  async updateProfile(
+    @Session() session: UserSession,
+    @Args("input") input: UpdateProfileInput,
+  ) {
+    return this.userService.update(session.user.id, input);
+  }
+}
+```
+
+### WebSocket Gateways
+
+Access session data in WebSocket message handlers:
+
+```typescript chat.gateway.ts
+import { SubscribeMessage, WebSocketGateway } from "@nestjs/websockets";
+import { UseGuards } from "@nestjs/common";
+import { AuthGuard, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@WebSocketGateway({ path: "/ws", namespace: "chat" })
+@UseGuards(AuthGuard)
+export class ChatGateway {
+  @SubscribeMessage("message")
+  handleMessage(
+    @Session() session: UserSession,
+    payload: { text: string },
+  ) {
+    return {
+      event: "message",
+      data: {
+        userId: session.user.id,
+        userName: session.user.name,
+        text: payload.text,
+      },
+    };
+  }
+}
+```
+
+## Session Type
+
+The `UserSession` type represents a valid user session after authentication:
+
+```typescript auth-guard.ts
+import type { getSession } from "better-auth/api";
+
+export type BaseUserSession = NonNullable<
+  Awaited<ReturnType<ReturnType<typeof getSession>>>
+>;
+
+export type UserSession = BaseUserSession & {
+  user: BaseUserSession["user"] & {
+    role?: string | string[];
+  };
+  session: BaseUserSession["session"] & {
+    activeOrganizationId?: string;
+  };
+};
+```
+
+### Session Properties
+
+The session object contains:
+
+<Tabs>
+  <Tab title="user">
+    User information from the authenticated session:
+
+    ```typescript
+    session.user = {
+      id: string;
+      name: string;
+      email: string;
+      emailVerified: boolean;
+      image?: string;
+      createdAt: Date;
+      updatedAt: Date;
+      role?: string | string[]; // From admin plugin
+      // ... other user fields
+    }
+    ```
+  </Tab>
+
+  <Tab title="session">
+    Session metadata:
+
+    ```typescript
+    session.session = {
+      id: string;
+      userId: string;
+      expiresAt: Date;
+      token: string;
+      ipAddress?: string;
+      userAgent?: string;
+      activeOrganizationId?: string; // From organization plugin
+      // ... other session fields
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Usage Patterns
+
+### With Optional Authentication
+
+For routes with `@OptionalAuth()`, the session may be `null`:
+
+```typescript content.controller.ts
+import { Controller, Get } from "@nestjs/common";
+import { OptionalAuth, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("content")
+export class ContentController {
+  @OptionalAuth()
+  @Get("feed")
+  async getFeed(@Session() session: UserSession | null) {
+    if (session) {
+      // Personalized content for authenticated users
+      return this.contentService.getPersonalizedFeed(session.user.id);
+    }
+    // Generic content for anonymous users
+    return this.contentService.getPublicFeed();
+  }
+}
+```
+
+<Warning>
+  Always type the session as `UserSession | null` when using `@OptionalAuth()` to handle the case where the user is not authenticated.
+</Warning>
+
+### Accessing User Roles
+
+Access user roles from the session for custom logic:
+
+```typescript dashboard.controller.ts
+import { Controller, Get } from "@nestjs/common";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("dashboard")
+export class DashboardController {
+  @Get()
+  async getDashboard(@Session() session: UserSession) {
+    const userRole = session.user.role;
+    
+    if (userRole === "admin") {
+      return this.dashboardService.getAdminDashboard();
+    }
+    
+    return this.dashboardService.getUserDashboard(session.user.id);
+  }
+}
+```
+
+### Accessing Organization Context
+
+Use the session to get the active organization:
+
+```typescript org.controller.ts
+import { Controller, Get } from "@nestjs/common";
+import { OrgRoles, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("org")
+export class OrgController {
+  @OrgRoles(["member"])
+  @Get("info")
+  async getOrgInfo(@Session() session: UserSession) {
+    const orgId = session.session.activeOrganizationId;
+    
+    if (!orgId) {
+      throw new Error("No active organization");
+    }
+    
+    return this.orgService.getOrganization(orgId);
+  }
+}
+```
+
+### Service Injection Pattern
+
+Pass the session to services for business logic:
+
+```typescript project.controller.ts
+import { Controller, Post, Body } from "@nestjs/common";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+import { ProjectService } from "./project.service";
+
+@Controller("projects")
+export class ProjectController {
+  constructor(private readonly projectService: ProjectService) {}
+
+  @Post()
+  async createProject(
+    @Session() session: UserSession,
+    @Body() createProjectDto: CreateProjectDto,
+  ) {
+    return this.projectService.create({
+      ...createProjectDto,
+      ownerId: session.user.id,
+      ownerEmail: session.user.email,
+    });
+  }
+}
+```
+
+## Alternative: Request Object
+
+You can also access the session through the request object:
+
+```typescript user.controller.ts
+import { Controller, Get, Request } from "@nestjs/common";
+import type { Request as ExpressRequest } from "express";
+import type { UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+export class UserController {
+  @Get("me")
+  async getProfile(@Request() req: ExpressRequest & { session: UserSession }) {
+    return {
+      session: req.session,
+      user: req.user, // Also available on request
+    };
+  }
+}
+```
+
+<Tip>
+  The `@Session()` decorator is cleaner and more explicit than accessing `req.session`, making your code more maintainable and testable.
+</Tip>
+
+## Testing with @Session()
+
+When testing controllers that use `@Session()`, mock the session data:
+
+<CodeGroup>
+```typescript Unit Test
+import { Test } from "@nestjs/testing";
+import { UserController } from "./user.controller";
+import type { UserSession } from "@thallesp/nestjs-better-auth";
+
+describe("UserController", () => {
+  let controller: UserController;
+
+  beforeEach(async () => {
+    const module = await Test.createTestingModule({
+      controllers: [UserController],
+    }).compile();
+
+    controller = module.get<UserController>(UserController);
+  });
+
+  it("should return user profile", async () => {
+    const mockSession: UserSession = {
+      user: {
+        id: "user123",
+        name: "Test User",
+        email: "test@example.com",
+        emailVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      session: {
+        id: "session123",
+        userId: "user123",
+        expiresAt: new Date(),
+        token: "token123",
+      },
+    };
+
+    const result = await controller.getProfile(mockSession);
+    expect(result.id).toBe("user123");
+  });
+});
+```
+
+```typescript E2E Test
+import request from "supertest";
+import { faker } from "@faker-js/faker";
+
+it("should access session in protected route", async () => {
+  // Sign up a user
+  const signUp = await auth.api.signUpEmail({
+    body: {
+      name: faker.person.fullName(),
+      email: faker.internet.email(),
+      password: faker.internet.password({ length: 10 }),
+    },
+  });
+
+  // Make authenticated request
+  const response = await request(app.getHttpServer())
+    .get("/users/me")
+    .set("Authorization", `Bearer ${signUp.token}`)
+    .expect(200);
+
+  expect(response.body).toMatchObject({
+    id: signUp.user.id,
+    name: signUp.user.name,
+    email: signUp.user.email,
+  });
+});
+```
+</CodeGroup>
+
+## Real-World Examples
+
+### Audit Logging
+
+Use the session to track who performed an action:
+
+```typescript audit.service.ts
+import { Injectable } from "@nestjs/common";
+import type { UserSession } from "@thallesp/nestjs-better-auth";
+
+@Injectable()
+export class AuditService {
+  async log(session: UserSession, action: string, resource: string) {
+    return this.auditRepository.create({
+      userId: session.user.id,
+      userEmail: session.user.email,
+      action,
+      resource,
+      timestamp: new Date(),
+    });
+  }
+}
+```
+
+```typescript project.controller.ts
+import { Controller, Post, Body } from "@nestjs/common";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+import { AuditService } from "./audit.service";
+
+@Controller("projects")
+export class ProjectController {
+  constructor(private readonly auditService: AuditService) {}
+
+  @Post()
+  async createProject(
+    @Session() session: UserSession,
+    @Body() dto: CreateProjectDto,
+  ) {
+    const project = await this.projectService.create(dto);
+    
+    // Log the action
+    await this.auditService.log(
+      session,
+      "CREATE",
+      `project:${project.id}`,
+    );
+    
+    return project;
+  }
+}
+```
+
+### Multi-Tenancy
+
+Use the active organization from the session:
+
+```typescript data.service.ts
+import { Injectable } from "@nestjs/common";
+import type { UserSession } from "@thallesp/nestjs-better-auth";
+
+@Injectable()
+export class DataService {
+  async getData(session: UserSession) {
+    const orgId = session.session.activeOrganizationId;
+    
+    if (!orgId) {
+      // Return user-scoped data
+      return this.repository.find({ userId: session.user.id });
+    }
+    
+    // Return organization-scoped data
+    return this.repository.find({ organizationId: orgId });
+  }
+}
+```
+
+### Personalization
+
+Customize responses based on user data:
+
+```typescript recommendations.controller.ts
+import { Controller, Get } from "@nestjs/common";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("recommendations")
+export class RecommendationsController {
+  @Get()
+  async getRecommendations(@Session() session: UserSession) {
+    return this.recommendationService.getPersonalized({
+      userId: session.user.id,
+      userRole: session.user.role,
+      preferences: await this.getPreferences(session.user.id),
+    });
+  }
+}
+```
+
+## Best Practices
+
+<Steps>
+  <Step title="Use Proper Typing">
+    Always type the session parameter correctly:
+
+    ```typescript
+    // Good: Proper typing for required auth
+    async getProfile(@Session() session: UserSession) {}
+
+    // Good: Proper typing for optional auth
+    async getFeed(@Session() session: UserSession | null) {}
+
+    // Bad: Missing type
+    async getProfile(@Session() session) {}
+    ```
+  </Step>
+
+  <Step title="Prefer @Session() Over Request">
+    Use the `@Session()` decorator instead of extracting from the request:
+
+    ```typescript
+    // Good: Clean and explicit
+    async getProfile(@Session() session: UserSession) {
+      return session.user;
+    }
+
+    // Less ideal: More verbose
+    async getProfile(@Request() req: any) {
+      return req.session.user;
+    }
+    ```
+  </Step>
+
+  <Step title="Pass to Services">
+    Pass the session to services rather than individual fields:
+
+    ```typescript
+    // Good: Pass entire session
+    await this.auditService.log(session, "CREATE", "project");
+
+    // Less flexible: Pass individual fields
+    await this.auditService.log(session.user.id, session.user.email, "CREATE");
+    ```
+  </Step>
+
+  <Step title="Handle Nullability">
+    Always handle the case where session might be null:
+
+    ```typescript
+    @OptionalAuth()
+    async getFeed(@Session() session: UserSession | null) {
+      if (!session) {
+        return this.getPublicFeed();
+      }
+      return this.getPersonalizedFeed(session.user.id);
+    }
+    ```
+  </Step>
+</Steps>
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Decorators" icon="at" href="/authentication/decorators">
+    Explore all available authentication decorators
+  </Card>
+  <Card title="Route Protection" icon="shield" href="/authentication/route-protection">
+    Learn how to protect your routes
+  </Card>
+</CardGroup>

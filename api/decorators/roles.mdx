@@ -1,0 +1,175 @@
+---
+title: "@Roles()"
+description: "Decorator for system-level role-based access control"
+---
+
+## Overview
+
+`@Roles()` restricts access to routes based on the user's system-level role (from Better Auth's admin plugin). It checks **only** the `user.role` field.
+
+<Warning>
+  This decorator does NOT check organization member roles. For organization-level roles, use [`@OrgRoles()`](/api/decorators/org-roles).
+</Warning>
+
+## Import
+
+```typescript
+import { Roles } from '@thallesp/nestjs-better-auth';
+```
+
+## Type Signature
+
+```typescript
+const Roles: (roles: string[]) => CustomDecorator
+```
+
+<ParamField path="roles" type="string[]" required>
+  Array of role names that grant access to the route
+</ParamField>
+
+## Implementation
+
+From [src/decorators.ts:35-36](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L35-L36):
+
+```typescript src/decorators.ts lines
+export const Roles = (roles: string[]): CustomDecorator =>
+  SetMetadata('ROLES', roles);
+```
+
+## Usage
+
+### Route-Level
+
+```typescript admin.controller.ts
+import { Controller, Get, Delete } from '@nestjs/common';
+import { Roles } from '@thallesp/nestjs-better-auth';
+
+@Controller('admin')
+export class AdminController {
+  @Roles(['admin'])
+  @Get('dashboard')
+  async getDashboard() {
+    return { message: 'Admin dashboard' };
+  }
+
+  @Roles(['admin', 'superadmin'])
+  @Delete('users/:id')
+  async deleteUser() {
+    return { message: 'User deleted' };
+  }
+}
+```
+
+### Controller-Level
+
+```typescript
+import { Controller, Get, Post } from '@nestjs/common';
+import { Roles } from '@thallesp/nestjs-better-auth';
+
+@Roles(['admin'])
+@Controller('admin')
+export class AdminController {
+  // All routes in this controller require admin role
+  
+  @Get('users')
+  async getUsers() {
+    return this.userService.findAll();
+  }
+
+  @Post('users')
+  async createUser() {
+    return this.userService.create();
+  }
+}
+```
+
+### Multiple Roles
+
+```typescript
+import { Controller, Get } from '@nestjs/common';
+import { Roles } from '@thallesp/nestjs-better-auth';
+
+@Controller('reports')
+export class ReportsController {
+  @Roles(['admin', 'manager', 'analyst'])
+  @Get('sales')
+  async getSalesReport() {
+    // Accessible by admin, manager, or analyst
+    return this.reportsService.getSales();
+  }
+}
+```
+
+## Authorization Logic
+
+From [src/auth-guard.ts:160-168](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L160-L168):
+
+```typescript src/auth-guard.ts lines
+const requiredRoles = this.reflector.getAllAndOverride<string[]>('ROLES', [
+  context.getHandler(),
+  context.getClass(),
+]);
+
+if (requiredRoles && requiredRoles.length > 0) {
+  const hasRole = this.checkUserRole(session, requiredRoles);
+  if (!hasRole) throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+}
+```
+
+The role check implementation from [src/auth-guard.ts:290-295](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L290-L295):
+
+```typescript src/auth-guard.ts lines
+private checkUserRole(
+  session: UserSession,
+  requiredRoles: string[],
+): boolean {
+  return this.matchesRequiredRole(session.user.role, requiredRoles);
+}
+```
+
+## Error Response
+
+If the user doesn't have any of the required roles:
+
+```json
+{
+  "statusCode": 403,
+  "message": "Forbidden",
+  "error": "Forbidden"
+}
+```
+
+## Prerequisites
+
+Configure Better Auth with the admin plugin:
+
+```typescript auth.ts
+import { betterAuth } from 'better-auth';
+import { admin } from 'better-auth/plugins/admin';
+
+export const auth = betterAuth({
+  plugins: [
+    admin(),
+  ],
+});
+```
+
+## Security Note
+
+<Note>
+  The `@Roles()` decorator is intentionally separate from `@OrgRoles()` to prevent privilege escalation. An organization admin cannot access system-level admin routes protected by `@Roles(['admin'])`.
+</Note>
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="OrgRoles" icon="building" href="/api/decorators/org-roles">
+    Organization-level roles
+  </Card>
+  <Card title="Role-Based Access" icon="users" href="/authorization/role-based-access">
+    Complete guide to role-based access
+  </Card>
+  <Card title="UserHasPermission" icon="key" href="/api/decorators/user-has-permission">
+    Permission-based access control
+  </Card>
+</CardGroup>

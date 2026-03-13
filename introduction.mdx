@@ -1,0 +1,124 @@
+---
+title: Introduction
+description: Comprehensive NestJS integration for Better Auth with seamless authentication and authorization
+---
+
+A comprehensive NestJS integration library for [Better Auth](https://www.better-auth.com/), providing seamless authentication and authorization for your NestJS applications.
+
+## What is NestJS Better Auth?
+
+`@thallesp/nestjs-better-auth` is a powerful integration that brings Better Auth's modern authentication capabilities to NestJS applications. It provides a complete authentication solution with:
+
+- **Seamless Integration**: Drop-in authentication with minimal configuration
+- **Global Route Protection**: All routes are protected by default with `AuthGuard`
+- **Flexible Access Control**: Fine-grained control with decorators for public, optional, and protected routes
+- **Advanced Authorization**: Built-in support for role-based and permission-based access control
+- **Multi-Platform**: Works with both Express and Fastify adapters
+- **Type-Safe**: Full TypeScript support with Better Auth type inference
+- **Dependency Injection**: Leverages NestJS DI for hooks and custom logic
+- **GraphQL & WebSocket**: Native support for GraphQL resolvers and WebSocket gateways
+
+## Key Features
+
+<CardGroup cols={2}>
+  <Card title="Route Protection" icon="shield-check">
+    Global authentication guard with `@AllowAnonymous()` and `@OptionalAuth()` decorators for granular control
+  </Card>
+  
+  <Card title="Role-Based Access" icon="user-shield">
+    System-level roles with `@Roles()` and organization-level roles with `@OrgRoles()` decorators
+  </Card>
+  
+  <Card title="Permission System" icon="lock">
+    Fine-grained permissions using `@UserHasPermission()` and `@MemberHasPermission()` decorators
+  </Card>
+  
+  <Card title="Custom Hooks" icon="webhook">
+    Create hooks with NestJS dependency injection using `@BeforeHook()` and `@AfterHook()` decorators
+  </Card>
+</CardGroup>
+
+## How It Works
+
+1. **Disable NestJS Body Parser**: Better Auth needs access to the raw request body
+2. **Import AuthModule**: Configure with your Better Auth instance
+3. **Automatic Protection**: All routes are protected by default via global `AuthGuard`
+4. **Control Access**: Use decorators to allow public access or enable optional authentication
+5. **Access Session Data**: Use the `@Session()` decorator to access authenticated user data
+
+## Example Usage
+
+```ts title="app.controller.ts"
+import { Controller, Get } from "@nestjs/common";
+import { Session, AllowAnonymous, Roles, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+export class UserController {
+  // Protected by default - requires authentication
+  @Get("me")
+  async getProfile(@Session() session: UserSession) {
+    return session;
+  }
+
+  // Public route - no authentication required
+  @Get("public")
+  @AllowAnonymous()
+  async publicRoute() {
+    return { message: "This route is public" };
+  }
+
+  // Admin-only route
+  @Get("admin")
+  @Roles(["admin"])
+  async adminRoute(@Session() session: UserSession) {
+    return { message: "Admin dashboard", user: session.user };
+  }
+}
+```
+
+## Prerequisites
+
+<Note>
+  **Important:** Requires Better Auth >= 1.5.0. Older versions are deprecated and unsupported.
+</Note>
+
+Before you start, make sure you have:
+
+- A working NestJS application (v11.1.6 or higher)
+- Node.js >= 22.22.1
+- Better Auth >= 1.5.0 installed and configured
+
+If you haven't set up Better Auth yet, follow the [Better Auth installation guide](https://www.better-auth.com/docs/installation) first.
+
+## Why Use This Library?
+
+### Security First
+
+- **Global Protection by Default**: Unlike traditional authentication where you must remember to protect each route, this library protects all routes by default. You explicitly opt-out for public routes, reducing the risk of accidentally exposing protected endpoints.
+
+- **Separation of Concerns**: System-level roles (`@Roles()`) and organization-level roles (`@OrgRoles()`) are intentionally separate to prevent privilege escalation. An organization admin cannot bypass system-level admin protection.
+
+### Developer Experience
+
+- **Minimal Configuration**: Works out of the box with sensible defaults
+- **Type Safety**: Full TypeScript support with Better Auth type inference
+- **NestJS Native**: Integrates seamlessly with NestJS patterns and decorators
+- **Flexible**: Supports Express, Fastify, GraphQL, and WebSocket
+
+### Production Ready
+
+- **Battle-Tested**: Used in production applications
+- **Well-Maintained**: Regular updates and bug fixes
+- **Comprehensive**: Handles authentication, authorization, hooks, and more
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install the library in your NestJS project
+  </Card>
+  
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get up and running in minutes with a working setup
+  </Card>
+</CardGroup>

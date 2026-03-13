@@ -1,80 +1,415 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quick Start
+description: Get up and running with NestJS Better Auth in minutes
 ---
 
-## Get started in three steps
+This guide will help you set up authentication in your NestJS application in just a few steps.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+Before starting, make sure you have:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+- Installed `@thallesp/nestjs-better-auth` ([Installation Guide](/installation))
+- A Better Auth instance configured ([Better Auth Setup](https://www.better-auth.com/docs/installation))
 
-### Step 2: Deploy your changes
+## Step 1: Disable NestJS Body Parser
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+Better Auth needs access to the raw request body. Disable NestJS's built-in body parser in your `main.ts` file:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+```ts title="main.ts"
+import { NestFactory } from "@nestjs/core";
+import { AppModule } from "./app.module";
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
-
-### Step 3: Go live
-
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
-
-## Next steps
-
-Now that you have your docs running, explore these key features:
-
-<CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
-</CardGroup>
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, {
+    bodyParser: false, // Disable built-in body parser
+  });
+  await app.listen(process.env.PORT ?? 3333);
+}
+bootstrap();
+```
 
 <Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
+  Don't worry! The library automatically re-adds body parsers for non-auth routes, so your other endpoints will work normally.
 </Note>
+
+## Step 2: Configure Better Auth
+
+If you haven't already, create a Better Auth instance:
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth";
+import { bearer } from "better-auth/plugins/bearer";
+
+export const auth = betterAuth({
+  basePath: "/api/auth",
+  database: {
+    // Your database configuration
+    // See: https://www.better-auth.com/docs/installation
+  },
+  emailAndPassword: {
+    enabled: true,
+  },
+  plugins: [
+    bearer(), // For Bearer token authentication
+  ],
+});
+
+export type UserSession = typeof auth.$Infer.Session;
+```
+
+<Info>
+  Export the `UserSession` type for type-safe session access throughout your application.
+</Info>
+
+## Step 3: Import AuthModule
+
+Import `AuthModule` in your root module and configure it with your Better Auth instance:
+
+```ts title="app.module.ts"
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { auth } from "./auth";
+import { UserController } from "./user.controller";
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      bodyParser: {
+        json: { limit: "2mb" },
+        urlencoded: { limit: "2mb", extended: true },
+        rawBody: true, // Enable req.rawBody for webhook verification
+      },
+    }),
+  ],
+  controllers: [UserController],
+})
+export class AppModule {}
+```
+
+<Tabs>
+  <Tab title="Basic Setup">
+    The minimal configuration requires only the `auth` instance:
+    
+    ```ts title="app.module.ts"
+    AuthModule.forRoot({ auth })
+    ```
+  </Tab>
+  
+  <Tab title="With Body Parser Options">
+    Configure body parser limits and options:
+    
+    ```ts title="app.module.ts"
+    AuthModule.forRoot({
+      auth,
+      bodyParser: {
+        json: { limit: "2mb" },
+        urlencoded: { limit: "2mb", extended: true },
+        rawBody: true,
+      },
+    })
+    ```
+  </Tab>
+  
+  <Tab title="With CORS">
+    If your Better Auth config includes `trustedOrigins`, CORS is handled automatically:
+    
+    ```ts title="auth.ts"
+    export const auth = betterAuth({
+      basePath: "/api/auth",
+      trustedOrigins: ["http://localhost:3000", "https://example.com"],
+      // ... other config
+    });
+    ```
+    
+    ```ts title="app.module.ts"
+    AuthModule.forRoot({ auth })
+    // CORS is automatically configured for auth routes
+    ```
+  </Tab>
+</Tabs>
+
+## Step 4: Create Protected Routes
+
+<Warning>
+  **Important:** All routes are protected by default! You must explicitly allow public access.
+</Warning>
+
+Create a controller with protected and public routes:
+
+```ts title="user.controller.ts"
+import { Controller, Get } from "@nestjs/common";
+import { Session, AllowAnonymous, OptionalAuth, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+export class UserController {
+  // Protected route (default behavior)
+  @Get("me")
+  async getProfile(@Session() session: UserSession) {
+    return {
+      user: session.user,
+      session: session.session,
+    };
+  }
+
+  // Public route - no authentication required
+  @Get("public")
+  @AllowAnonymous()
+  async publicRoute() {
+    return { message: "This route is public" };
+  }
+
+  // Optional authentication - works with or without auth
+  @Get("optional")
+  @OptionalAuth()
+  async optionalRoute(@Session() session: UserSession | undefined) {
+    if (session) {
+      return { authenticated: true, user: session.user };
+    }
+    return { authenticated: false };
+  }
+}
+```
+
+### Key Concepts
+
+<Steps>
+  <Step title="Protected by Default">
+    All routes require authentication unless explicitly marked with `@AllowAnonymous()` or `@OptionalAuth()`.
+    
+    ```ts
+    @Get("protected")
+    async protectedRoute(@Session() session: UserSession) {
+      // Requires authentication
+      return session;
+    }
+    ```
+  </Step>
+  
+  <Step title="Public Routes">
+    Use `@AllowAnonymous()` to allow unauthenticated access:
+    
+    ```ts
+    @Get("public")
+    @AllowAnonymous()
+    async publicRoute() {
+      // No authentication required
+      return { message: "Public content" };
+    }
+    ```
+  </Step>
+  
+  <Step title="Optional Authentication">
+    Use `@OptionalAuth()` when authentication is optional:
+    
+    ```ts
+    @Get("optional")
+    @OptionalAuth()
+    async optionalRoute(@Session() session: UserSession | undefined) {
+      // Session may be undefined
+      return { authenticated: !!session };
+    }
+    ```
+  </Step>
+</Steps>
+
+## Step 5: Test Your Setup
+
+Your authentication is now ready! Test it:
+
+### 1. Start Your Application
+
+```bash
+npm run start:dev
+```
+
+### 2. Test Public Route
+
+```bash
+curl http://localhost:3333/users/public
+```
+
+**Response:**
+```json
+{ "message": "This route is public" }
+```
+
+### 3. Test Protected Route (Without Auth)
+
+```bash
+curl http://localhost:3333/users/me
+```
+
+**Response:**
+```json
+{
+  "statusCode": 401,
+  "message": "Unauthorized"
+}
+```
+
+### 4. Sign Up a User
+
+```bash
+curl -X POST http://localhost:3333/api/auth/sign-up/email \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "user@example.com",
+    "password": "SecurePass123!",
+    "name": "John Doe"
+  }'
+```
+
+**Response:**
+```json
+{
+  "user": {
+    "id": "...",
+    "email": "user@example.com",
+    "name": "John Doe"
+  },
+  "token": "eyJhbGciOiJIUzI1NiIs..."
+}
+```
+
+### 5. Test Protected Route (With Auth)
+
+```bash
+curl http://localhost:3333/users/me \
+  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIs..."
+```
+
+**Response:**
+```json
+{
+  "user": {
+    "id": "...",
+    "email": "user@example.com",
+    "name": "John Doe"
+  },
+  "session": {
+    "userId": "...",
+    "expiresAt": "..."
+  }
+}
+```
+
+## What's Next?
+
+You now have a working authentication setup! Here are some next steps:
+
+<CardGroup cols={2}>
+  <Card title="Role-Based Access" icon="user-shield" href="/authorization/role-based-access">
+    Protect routes with `@Roles()` and `@OrgRoles()` decorators
+  </Card>
+  
+  <Card title="Permissions" icon="lock" href="/authorization/permission-based-access">
+    Implement fine-grained permission-based access control
+  </Card>
+  
+  <Card title="Custom Hooks" icon="webhook" href="/advanced/hooks">
+    Create custom authentication hooks with dependency injection
+  </Card>
+  
+  <Card title="AuthService" icon="code" href="/api/auth-service">
+    Access Better Auth API methods in your services
+  </Card>
+</CardGroup>
+
+## Common Issues
+
+<Accordion title="401 Unauthorized on all routes">
+  Make sure you've:
+  1. Disabled body parser in `main.ts` with `bodyParser: false`
+  2. Added `@AllowAnonymous()` to public routes
+  3. Passed the auth token in the `Authorization` header
+</Accordion>
+
+<Accordion title="Body parser not working for non-auth routes">
+  The library automatically re-adds body parsers for non-auth routes. If you're still having issues:
+  1. Check your `bodyParser` configuration in `AuthModule.forRoot()`
+  2. Ensure you're not manually adding body parsers elsewhere
+  3. Verify the route path doesn't conflict with Better Auth's `basePath`
+</Accordion>
+
+<Accordion title="CORS errors on auth routes">
+  For CORS to work automatically:
+  1. Add `trustedOrigins` to your Better Auth config
+  2. Ensure `disableTrustedOriginsCors` is not set to `true` in `AuthModule.forRoot()`
+  3. On Fastify, the library handles CORS automatically
+</Accordion>
+
+<Accordion title="Type errors with Session decorator">
+  Export and use the `UserSession` type from your auth config:
+  
+  ```ts title="auth.ts"
+  export type UserSession = typeof auth.$Infer.Session;
+  ```
+  
+  ```ts title="controller.ts"
+  import { UserSession } from "./auth";
+  
+  @Get("me")
+  async getProfile(@Session() session: UserSession) {
+    return session;
+  }
+  ```
+</Accordion>
+
+## Additional Configuration
+
+### Async Configuration
+
+If you need to configure `AuthModule` asynchronously (e.g., loading config from a service):
+
+```ts title="app.module.ts"
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { ConfigModule, ConfigService } from "@nestjs/config";
+import { auth } from "./auth";
+
+@Module({
+  imports: [
+    ConfigModule.forRoot(),
+    AuthModule.forRootAsync({
+      imports: [ConfigModule],
+      useFactory: async (configService: ConfigService) => ({
+        auth,
+        bodyParser: {
+          json: { limit: configService.get("BODY_LIMIT") ?? "2mb" },
+        },
+      }),
+      inject: [ConfigService],
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+### Disable Global Guard
+
+If you prefer to manually apply the `AuthGuard`:
+
+```ts title="app.module.ts"
+AuthModule.forRoot({
+  auth,
+  disableGlobalAuthGuard: true,
+})
+```
+
+Then apply it manually:
+
+```ts title="user.controller.ts"
+import { Controller, Get, UseGuards } from "@nestjs/common";
+import { AuthGuard } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+@UseGuards(AuthGuard)
+export class UserController {
+  @Get("me")
+  async getProfile(@Session() session: UserSession) {
+    return session;
+  }
+}
+```

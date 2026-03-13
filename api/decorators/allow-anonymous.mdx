@@ -1,0 +1,154 @@
+---
+title: "@AllowAnonymous()"
+description: "Decorator to allow unauthenticated access to routes"
+---
+
+## Overview
+
+`@AllowAnonymous()` marks a route or controller as publicly accessible, bypassing authentication checks.
+
+## Import
+
+```typescript
+import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
+```
+
+## Type Signature
+
+```typescript
+const AllowAnonymous: () => CustomDecorator<string>
+```
+
+## Implementation
+
+From [src/decorators.ts:11-12](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L11-L12):
+
+```typescript src/decorators.ts lines
+export const AllowAnonymous = (): CustomDecorator<string> =>
+  SetMetadata('PUBLIC', true);
+```
+
+## Usage
+
+### Route-Level
+
+```typescript
+import { Controller, Get } from '@nestjs/common';
+import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
+
+@Controller('posts')
+export class PostsController {
+  @Get('public')
+  @AllowAnonymous()
+  async getPublicPosts() {
+    return this.postsService.findPublic();
+  }
+
+  @Get('private')
+  async getPrivatePosts() {
+    // This route requires authentication
+    return this.postsService.findAll();
+  }
+}
+```
+
+### Controller-Level
+
+```typescript
+import { Controller, Get } from '@nestjs/common';
+import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
+
+@AllowAnonymous()
+@Controller('public')
+export class PublicController {
+  @Get('health')
+  async health() {
+    return { status: 'ok' };
+  }
+
+  @Get('info')
+  async info() {
+    return { version: '1.0.0' };
+  }
+}
+```
+
+### In GraphQL Resolvers
+
+```typescript
+import { Query, Resolver } from '@nestjs/graphql';
+import { AllowAnonymous } from '@thallesp/nestjs-better-auth';
+
+@Resolver()
+export class PublicResolver {
+  @Query(() => [Post])
+  @AllowAnonymous()
+  async publicPosts() {
+    return this.postsService.findPublic();
+  }
+}
+```
+
+### In WebSocket Gateways
+
+```typescript
+import { WebSocketGateway, SubscribeMessage } from '@nestjs/websockets';
+import { UseGuards } from '@nestjs/common';
+import { AllowAnonymous, AuthGuard } from '@thallesp/nestjs-better-auth';
+
+@WebSocketGateway()
+@UseGuards(AuthGuard)
+export class EventsGateway {
+  @SubscribeMessage('public-event')
+  @AllowAnonymous()
+  handlePublicEvent() {
+    return { message: 'Public event' };
+  }
+}
+```
+
+## How It Works
+
+When a route is marked with `@AllowAnonymous()`:
+
+1. The `AuthGuard` checks for the `PUBLIC` metadata
+2. If found, it returns `true` immediately without validating the session
+3. No session is attached to the request
+
+From [src/auth-guard.ts:138-143](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L138-L143):
+
+```typescript src/auth-guard.ts lines
+const isPublic = this.reflector.getAllAndOverride<boolean>('PUBLIC', [
+  context.getHandler(),
+  context.getClass(),
+]);
+
+if (isPublic) return true;
+```
+
+## Deprecated Alias
+
+<Warning>
+  `@Public()` is deprecated. Use `@AllowAnonymous()` instead.
+</Warning>
+
+```typescript
+import { Public } from '@thallesp/nestjs-better-auth';
+
+@Public() // Deprecated - use @AllowAnonymous()
+@Get('legacy')
+async legacyRoute() {
+  // ...
+}
+```
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="OptionalAuth" icon="unlock" href="/api/decorators/optional-auth">
+    Make authentication optional
+  </Card>
+  <Card title="Route Protection" icon="shield" href="/authentication/route-protection">
+    Learn about route protection
+  </Card>
+</CardGroup>

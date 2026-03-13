@@ -1,0 +1,250 @@
+---
+title: "@OrgRoles()"
+description: "Decorator for organization-level role-based access control"
+---
+
+## Overview
+
+`@OrgRoles()` restricts access to routes based on the user's role within their active organization. It checks **only** organization member roles and requires an active organization context.
+
+<Warning>
+  This decorator does NOT check system-level user roles. For system-level roles, use [`@Roles()`](/api/decorators/roles).
+</Warning>
+
+## Import
+
+```typescript
+import { OrgRoles } from '@thallesp/nestjs-better-auth';
+```
+
+## Type Signature
+
+```typescript
+const OrgRoles: (roles: string[]) => CustomDecorator
+```
+
+<ParamField path="roles" type="string[]" required>
+  Array of organization role names that grant access to the route
+</ParamField>
+
+## Implementation
+
+From [src/decorators.ts:51-52](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/decorators.ts#L51-L52):
+
+```typescript src/decorators.ts lines
+export const OrgRoles = (roles: string[]): CustomDecorator =>
+  SetMetadata('ORG_ROLES', roles);
+```
+
+## Usage
+
+### Route-Level
+
+```typescript org.controller.ts
+import { Controller, Get, Post, Delete } from '@nestjs/common';
+import { OrgRoles, Session, UserSession } from '@thallesp/nestjs-better-auth';
+
+@Controller('org')
+export class OrgController {
+  @OrgRoles(['owner', 'admin'])
+  @Get('settings')
+  async getSettings(@Session() session: UserSession) {
+    return this.orgService.getSettings(session.session.activeOrganizationId);
+  }
+
+  @OrgRoles(['owner'])
+  @Delete('delete')
+  async deleteOrg(@Session() session: UserSession) {
+    return this.orgService.delete(session.session.activeOrganizationId);
+  }
+}
+```
+
+### Controller-Level
+
+```typescript
+import { Controller, Get, Post } from '@nestjs/common';
+import { OrgRoles } from '@thallesp/nestjs-better-auth';
+
+@OrgRoles(['owner', 'admin'])
+@Controller('org/admin')
+export class OrgAdminController {
+  // All routes require owner or admin role in active organization
+  
+  @Get('members')
+  async getMembers() {
+    return this.orgService.getMembers();
+  }
+
+  @Post('invite')
+  async inviteMember() {
+    return this.orgService.invite();
+  }
+}
+```
+
+### Default Roles
+
+Better Auth's organization plugin provides these default roles:
+
+- `owner` - Organization creator, full permissions
+- `admin` - Administrative permissions
+- `member` - Basic member permissions
+
+```typescript
+import { Controller, Get } from '@nestjs/common';
+import { OrgRoles } from '@thallesp/nestjs-better-auth';
+
+@Controller('projects')
+export class ProjectsController {
+  @OrgRoles(['owner', 'admin', 'member'])
+  @Get()
+  async listProjects() {
+    // All organization members can access
+    return this.projectsService.findAll();
+  }
+
+  @OrgRoles(['owner', 'admin'])
+  @Get('analytics')
+  async getAnalytics() {
+    // Only owners and admins can access
+    return this.analyticsService.getData();
+  }
+}
+```
+
+## Authorization Logic
+
+From [src/auth-guard.ts:171-183](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L171-L183):
+
+```typescript src/auth-guard.ts lines
+const requiredOrgRoles = this.reflector.getAllAndOverride<string[]>(
+  'ORG_ROLES',
+  [context.getHandler(), context.getClass()],
+);
+
+if (requiredOrgRoles && requiredOrgRoles.length > 0) {
+  const hasOrgRole = await this.checkOrgRole(
+    session,
+    headers,
+    requiredOrgRoles,
+  );
+  if (!hasOrgRole) throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+}
+```
+
+The organization role check from [src/auth-guard.ts:306-325](https://github.com/ThallesP/nestjs-better-auth/blob/main/src/auth-guard.ts#L306-L325):
+
+```typescript src/auth-guard.ts lines
+private async checkOrgRole(
+  session: UserSession,
+  headers: Headers,
+  requiredRoles: string[],
+): Promise<boolean> {
+  const activeOrgId = session.session?.activeOrganizationId;
+  if (!activeOrgId) {
+    return false; // No active organization
+  }
+
+  try {
+    const memberRole = await this.getMemberRoleInOrganization(headers);
+    return this.matchesRequiredRole(memberRole, requiredRoles);
+  } catch (error) {
+    console.error('Organization plugin error:', error);
+    return false;
+  }
+}
+```
+
+## Error Response
+
+If the user doesn't have the required organization role or no active organization:
+
+```json
+{
+  "statusCode": 403,
+  "message": "Forbidden",
+  "error": "Forbidden"
+}
+```
+
+## Prerequisites
+
+<Steps>
+  <Step title="Configure Better Auth">
+    Add the organization plugin to your Better Auth configuration:
+    
+    ```typescript auth.ts
+    import { betterAuth } from 'better-auth';
+    import { organization } from 'better-auth/plugins/organization';
+
+    export const auth = betterAuth({
+      plugins: [
+        organization(),
+      ],
+    });
+    ```
+  </Step>
+  
+  <Step title="Set Active Organization">
+    Users must have an active organization set in their session:
+    
+    ```typescript
+    await auth.api.setActiveOrganization({
+      organizationId: 'org-123',
+    });
+    ```
+  </Step>
+</Steps>
+
+## Custom Roles
+
+You can define custom organization roles in your Better Auth configuration:
+
+```typescript auth.ts
+import { betterAuth } from 'better-auth';
+import { organization } from 'better-auth/plugins/organization';
+
+export const auth = betterAuth({
+  plugins: [
+    organization({
+      roles: {
+        owner: {},
+        admin: {},
+        developer: {},
+        viewer: {},
+      },
+    }),
+  ],
+});
+```
+
+Then use them with `@OrgRoles()`:
+
+```typescript
+@OrgRoles(['developer'])
+@Get('deployments')
+async getDeployments() {
+  return this.deploymentsService.findAll();
+}
+```
+
+## Security Note
+
+<Note>
+  System-level admins (with `user.role = 'admin'`) cannot access organization routes protected by `@OrgRoles()` without being a member of that organization with the appropriate role.
+</Note>
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Roles" icon="user-shield" href="/api/decorators/roles">
+    System-level roles
+  </Card>
+  <Card title="Organization Roles" icon="building" href="/authorization/organization-roles">
+    Complete guide to organization roles
+  </Card>
+  <Card title="MemberHasPermission" icon="key" href="/api/decorators/member-has-permission">
+    Organization permission-based access
+  </Card>
+</CardGroup>

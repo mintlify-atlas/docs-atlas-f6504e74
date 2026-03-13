@@ -1,0 +1,436 @@
+---
+title: Module Options
+description: Configure AuthModule.forRoot() with options for body parsing, CORS, guards, and middleware
+---
+
+## Overview
+
+When configuring `AuthModule.forRoot()`, you can provide various options to customize the authentication behavior, body parsing, CORS handling, and more.
+
+## Basic Configuration
+
+```typescript title="app.module.ts"
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { auth } from "./auth";
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      bodyParser: {
+        json: { limit: "2mb" },
+        urlencoded: { limit: "2mb", extended: true },
+        rawBody: true,
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+## Configuration Options
+
+<ParamField path="auth" type="Auth" required>
+  Your Better Auth instance created with `betterAuth()`. This is the core authentication configuration.
+  
+  ```typescript
+  import { betterAuth } from "better-auth";
+  
+  export const auth = betterAuth({
+    basePath: "/api/auth",
+    // other better-auth options...
+  });
+  ```
+</ParamField>
+
+<ParamField path="disableTrustedOriginsCors" type="boolean" default="false">
+  When set to `true`, disables the automatic CORS configuration for origins specified in `trustedOrigins`.
+  
+  <Note>
+    On Fastify, use this only if you want to fully manage Better Auth route CORS yourself.
+  </Note>
+  
+  ```typescript
+  AuthModule.forRoot({
+    auth,
+    disableTrustedOriginsCors: true,
+  })
+  ```
+</ParamField>
+
+<ParamField path="bodyParser" type="AuthModuleBodyParserOptions">
+  Configure the body parsers re-added by the module after Nest body parsing is disabled.
+  
+  <Accordion title="Body Parser Options">
+    <ParamField path="bodyParser.json" type="JsonBodyParserOptions & { enabled?: boolean }">
+      Configure JSON body parser. Accepts all standard body-parser options plus `enabled` flag.
+      
+      **Options:**
+      - `enabled` (boolean, default: `true`) - Enable/disable JSON parsing
+      - `limit` (string | number) - Maximum request body size (e.g., "2mb", "1kb")
+      - `type` (string | string[]) - Content-Type to parse (default: "application/json")
+      - `strict` (boolean, default: `true`) - Only parse objects and arrays
+      - `reviver` (function) - JSON.parse reviver function
+      - `inflate` (boolean) - Handle compressed requests
+      
+      ```typescript
+      bodyParser: {
+        json: {
+          enabled: true,
+          limit: "2mb",
+          strict: true,
+        },
+      }
+      ```
+    </ParamField>
+    
+    <ParamField path="bodyParser.urlencoded" type="UrlencodedBodyParserOptions & { enabled?: boolean }">
+      Configure URL-encoded body parser. Accepts all standard body-parser options plus `enabled` flag.
+      
+      **Options:**
+      - `enabled` (boolean, default: `true`) - Enable/disable URL-encoded parsing
+      - `extended` (boolean, default: `true`) - Use qs library for nested object parsing
+      - `limit` (string | number) - Maximum request body size
+      - `parameterLimit` (number) - Maximum number of parameters
+      - `type` (string | string[]) - Content-Type to parse
+      - `inflate` (boolean) - Handle compressed requests
+      - `depth` (number) - Maximum depth of nested objects (when extended: true)
+      - `charsetSentinel` (boolean) - Handle UTF-8 charset detection
+      - `defaultCharset` (string) - Default character encoding
+      - `interpretNumericEntities` (boolean) - Parse numeric entities
+      
+      <Warning>
+        On Fastify with `extended: true`, you must install the optional peer dependency `qs` to enable nested form parsing.
+      </Warning>
+      
+      ```typescript
+      bodyParser: {
+        urlencoded: {
+          enabled: true,
+          extended: true,
+          limit: "2mb",
+          parameterLimit: 1000,
+        },
+      }
+      ```
+    </ParamField>
+    
+    <ParamField path="bodyParser.rawBody" type="boolean" default="false">
+      When set to `true`, attaches the raw request buffer to `req.rawBody`.
+      
+      This is useful for webhook signature verification that requires the raw, unparsed request body.
+      
+      <Info>
+        Since this library disables NestJS's built-in body parser, NestJS's `rawBody: true` option in `NestFactory.create()` has no effect. Use this option instead.
+      </Info>
+      
+      ```typescript
+      bodyParser: {
+        rawBody: true,
+      }
+      ```
+      
+      **Usage:**
+      ```typescript
+      @Post('webhook')
+      async handleWebhook(@Request() req: ExpressRequest) {
+        const rawBody = req.rawBody; // Buffer
+        const signature = req.headers['x-signature'];
+        // Verify signature using rawBody
+      }
+      ```
+    </ParamField>
+  </Accordion>
+</ParamField>
+
+<ParamField path="disableBodyParser" type="boolean" default="false" deprecated>
+  **Deprecated:** Use `bodyParser.json.enabled` and `bodyParser.urlencoded.enabled` instead.
+  
+  When set to `true`, disables both parsers unless you explicitly re-enable one in `bodyParser`.
+</ParamField>
+
+<ParamField path="enableRawBodyParser" type="boolean" default="false" deprecated>
+  **Deprecated:** Use `bodyParser.rawBody` instead.
+  
+  When set to `true`, enables raw body parsing and attaches the raw buffer to `req.rawBody`.
+</ParamField>
+
+<ParamField path="disableGlobalAuthGuard" type="boolean" default="false">
+  When set to `true`, does not register `AuthGuard` as a global guard.
+  
+  Use this if you prefer to apply `AuthGuard` manually or register it yourself via `APP_GUARD`.
+  
+  ```typescript title="app.module.ts"
+  @Module({
+    imports: [
+      AuthModule.forRoot({
+        auth,
+        disableGlobalAuthGuard: true,
+      }),
+    ],
+  })
+  export class AppModule {}
+  ```
+  
+  Then apply the guard manually:
+  
+  ```typescript title="user.controller.ts"
+  import { Controller, Get, UseGuards } from "@nestjs/common";
+  import { AuthGuard } from "@thallesp/nestjs-better-auth";
+  
+  @Controller("users")
+  @UseGuards(AuthGuard)
+  export class UserController {
+    @Get("me")
+    async getProfile() {
+      return { message: "Protected route" };
+    }
+  }
+  ```
+</ParamField>
+
+<ParamField path="disableControllers" type="boolean" default="false">
+  When set to `true`, does not register any controllers.
+  
+  Use this if you want to handle routes manually.
+  
+  ```typescript
+  AuthModule.forRoot({
+    auth,
+    disableControllers: true,
+  })
+  ```
+</ParamField>
+
+<ParamField path="middleware" type="(req: Request, res: Response, next: NextFunction) => void">
+  Optional middleware function that wraps the Better Auth handler.
+  
+  Receives `(req, res, next)` parameters where `next` is a function that invokes the Better Auth handler.
+  
+  This is particularly useful when integrating with request-scoped libraries like MikroORM.
+  
+  ```typescript title="app.module.ts"
+  import { RequestContext } from '@mikro-orm/core';
+  
+  AuthModule.forRoot({
+    auth,
+    middleware: (req, res, next) => {
+      RequestContext.create(orm.em, next);
+    },
+  })
+  ```
+</ParamField>
+
+## Body Parser Configuration Examples
+
+### Standard Configuration
+
+Re-enable JSON and URL-encoded parsers with custom limits:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: {
+      limit: "2mb",
+    },
+    urlencoded: {
+      enabled: true,
+      extended: true,
+      limit: "2mb",
+    },
+    rawBody: true,
+  },
+})
+```
+
+### Webhook Support with Raw Body
+
+Enable raw body parsing for webhook signature verification:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: { limit: "10mb" },
+    rawBody: true, // Enables req.rawBody
+  },
+})
+```
+
+### Disable JSON Parser
+
+Only parse URL-encoded bodies:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: { enabled: false },
+    urlencoded: { enabled: true, extended: true },
+  },
+})
+```
+
+### Custom Content-Type
+
+Parse custom content types:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  bodyParser: {
+    json: {
+      type: ['application/json', 'application/vnd.api+json'],
+      limit: '5mb',
+    },
+  },
+})
+```
+
+## CORS Configuration
+
+### Automatic CORS (Recommended)
+
+The module automatically applies CORS headers from Better Auth's `trustedOrigins`:
+
+```typescript title="auth.ts"
+export const auth = betterAuth({
+  basePath: "/api/auth",
+  trustedOrigins: [
+    "http://localhost:3000",
+    "https://app.example.com",
+  ],
+});
+```
+
+```typescript title="app.module.ts"
+AuthModule.forRoot({
+  auth,
+  // CORS automatically configured from trustedOrigins
+})
+```
+
+<Note>
+  On Fastify, Better Auth routes are served through middleware, so app-level `@fastify/cors` does not fully apply to them. This module handles CORS for Better Auth routes automatically.
+</Note>
+
+### Manual CORS Control
+
+Disable automatic CORS if you want full control:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  disableTrustedOriginsCors: true,
+})
+```
+
+<Warning>
+  Function-based `trustedOrigins` are not supported in NestJS. Use string arrays or disable CORS with `disableTrustedOriginsCors: true`.
+</Warning>
+
+## Async Configuration
+
+Use `forRootAsync()` for dynamic configuration with dependency injection:
+
+```typescript title="app.module.ts"
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { ConfigModule, ConfigService } from "@nestjs/config";
+import { auth } from "./auth";
+
+@Module({
+  imports: [
+    ConfigModule.forRoot(),
+    AuthModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => ({
+        auth,
+        bodyParser: {
+          json: {
+            limit: configService.get('BODY_PARSER_LIMIT', '2mb'),
+          },
+        },
+      }),
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+## Complete Example
+
+A comprehensive configuration example:
+
+```typescript title="app.module.ts"
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { RequestContext } from '@mikro-orm/core';
+import { auth } from "./auth";
+import { orm } from "./database";
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      // Body parser configuration
+      bodyParser: {
+        json: {
+          limit: "5mb",
+          strict: true,
+        },
+        urlencoded: {
+          enabled: true,
+          extended: true,
+          limit: "5mb",
+          parameterLimit: 10000,
+        },
+        rawBody: true, // For webhook verification
+      },
+      // Keep global auth guard enabled
+      disableGlobalAuthGuard: false,
+      // Custom middleware for request context
+      middleware: (req, res, next) => {
+        RequestContext.create(orm.em, next);
+      },
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+## Type Safety
+
+All configuration options are fully typed. Import the types for better IDE support:
+
+```typescript
+import type {
+  AuthModuleOptions,
+  AuthModuleBodyParserOptions,
+  AuthModuleJsonBodyParserOptions,
+  AuthModuleUrlencodedBodyParserOptions,
+} from "@thallesp/nestjs-better-auth";
+
+const options: AuthModuleOptions = {
+  auth,
+  bodyParser: {
+    json: { limit: "2mb" },
+    urlencoded: { extended: true },
+    rawBody: true,
+  },
+};
+```
+
+## Next Steps
+
+<CardGroup cols={2}>
+  <Card title="Adapters" icon="plug" href="/configuration/adapters">
+    Learn about Express and Fastify adapter support
+  </Card>
+  <Card title="Route Protection" icon="shield" href="/core/auth-guard">
+    Configure authentication guards and decorators
+  </Card>
+</CardGroup>

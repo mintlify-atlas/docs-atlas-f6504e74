@@ -1,0 +1,594 @@
+---
+title: 'AuthService'
+description: 'Access Better Auth API endpoints and functionality in your NestJS services'
+icon: 'server'
+---
+
+## Overview
+
+The `AuthService` is a NestJS service that provides access to your Better Auth instance and its API endpoints. It's automatically provided by the `AuthModule` and can be injected into controllers, services, and other providers.
+
+<Info>
+  The `AuthService` uses TypeScript generics to support auth instances extended by plugins, ensuring full type safety when using plugin-specific functionality.
+</Info>
+
+## Implementation
+
+The service is a simple wrapper around your Better Auth instance:
+
+```typescript auth-service.ts:8-32
+export class AuthService<T extends { api: T["api"] } = Auth> {
+  constructor(
+    @Inject(MODULE_OPTIONS_TOKEN)
+    private readonly options: AuthModuleOptions<T>,
+  ) {}
+  
+  /**
+   * Returns the API endpoints provided by the auth instance
+   */
+  get api(): T["api"] {
+    return this.options.auth.api;
+  }
+  
+  /**
+   * Returns the complete auth instance
+   * Access this for plugin-specific functionality
+   */
+  get instance(): T {
+    return this.options.auth;
+  }
+}
+```
+
+## Properties
+
+<ParamField path="api" type="T['api']">
+  Returns the Better Auth API endpoints. Use this to call authentication methods like `getSession()`, `listUserAccounts()`, or plugin-specific APIs.
+</ParamField>
+
+<ParamField path="instance" type="T">
+  Returns the complete Better Auth instance. Access this for low-level functionality or internal APIs.
+</ParamField>
+
+## Basic Usage
+
+Inject the `AuthService` into your controllers or services:
+
+```typescript users.controller.ts
+import { Controller, Get, Request } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request as ExpressRequest } from 'express';
+
+@Controller('users')
+export class UsersController {
+  constructor(private readonly authService: AuthService) {}
+  
+  @Get('accounts')
+  async getAccounts(@Request() req: ExpressRequest) {
+    // List all accounts linked to the current user
+    const accounts = await this.authService.api.listUserAccounts({
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { accounts };
+  }
+}
+```
+
+## Passing Request Headers
+
+Most Better Auth API methods require request headers to access the session cookie:
+
+<Steps>
+  <Step title="Import fromNodeHeaders">
+    Better Auth provides a utility to convert Node.js headers to Web API Headers:
+    
+    ```typescript
+    import { fromNodeHeaders } from 'better-auth/node';
+    ```
+  </Step>
+  
+  <Step title="Extract Headers from Request">
+    Use the `@Request()` decorator to access the Express/Fastify request object:
+    
+    ```typescript
+    import { Request } from '@nestjs/common';
+    import type { Request as ExpressRequest } from 'express';
+    
+    @Get('data')
+    async getData(@Request() req: ExpressRequest) {
+      // req.headers contains the session cookie
+    }
+    ```
+  </Step>
+  
+  <Step title="Call Better Auth API">
+    Pass the converted headers to Better Auth API methods:
+    
+    ```typescript
+    const result = await this.authService.api.someMethod({
+      headers: fromNodeHeaders(req.headers),
+    });
+    ```
+  </Step>
+</Steps>
+
+## Type-Safe Plugin Access
+
+When using Better Auth plugins, use generics to get full type safety:
+
+### Without Generics (Limited Types)
+
+```typescript users.service.ts
+import { Injectable } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+
+@Injectable()
+export class UsersService {
+  constructor(
+    private readonly authService: AuthService, // No plugin types
+  ) {}
+  
+  async someMethod() {
+    // TypeScript doesn't know about plugin-specific APIs
+    // @ts-ignore
+    await this.authService.api.createApiKey({ ... });
+  }
+}
+```
+
+### With Generics (Full Type Safety)
+
+```typescript users.service.ts
+import { Injectable } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { auth } from '../auth'; // Your Better Auth instance
+
+@Injectable()
+export class UsersService {
+  constructor(
+    private readonly authService: AuthService<typeof auth>, // Full types!
+  ) {}
+  
+  async createApiKey(name: string, headers: Headers) {
+    // TypeScript knows about createApiKey from your plugin
+    return this.authService.api.createApiKey({
+      name,
+      headers,
+    });
+  }
+}
+```
+
+## Common Use Cases
+
+### Listing User Accounts
+
+Access linked accounts (OAuth, email/password, etc.):
+
+```typescript user.controller.ts
+import { Controller, Get, Request } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request as ExpressRequest } from 'express';
+import { auth } from '../auth';
+
+@Controller('user')
+export class UserController {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  @Get('accounts')
+  async getAccounts(@Request() req: ExpressRequest) {
+    const accounts = await this.authService.api.listUserAccounts({
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return {
+      accounts: accounts.map(account => ({
+        id: account.id,
+        provider: account.providerId,
+        email: account.accountId,
+      })),
+    };
+  }
+}
+```
+
+### Managing Sessions
+
+List and revoke active sessions:
+
+```typescript session.controller.ts
+import { Controller, Get, Delete, Request, Param } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request as ExpressRequest } from 'express';
+import { auth } from '../auth';
+
+@Controller('sessions')
+export class SessionController {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  @Get()
+  async listSessions(@Request() req: ExpressRequest) {
+    // List all active sessions for the current user
+    const sessions = await this.authService.api.listSessions({
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { sessions };
+  }
+  
+  @Delete(':id')
+  async revokeSession(
+    @Param('id') sessionId: string,
+    @Request() req: ExpressRequest,
+  ) {
+    // Revoke a specific session
+    await this.authService.api.revokeSession({
+      sessionId,
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { revoked: true };
+  }
+  
+  @Delete()
+  async revokeAllSessions(@Request() req: ExpressRequest) {
+    // Revoke all sessions except the current one
+    await this.authService.api.revokeOtherSessions({
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { revoked: 'all' };
+  }
+}
+```
+
+### Two-Factor Authentication
+
+Manage 2FA setup and verification:
+
+```typescript two-factor.controller.ts
+import { Controller, Post, Delete, Request, Body } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request as ExpressRequest } from 'express';
+import { auth } from '../auth';
+
+@Controller('2fa')
+export class TwoFactorController {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  @Post('enable')
+  async enableTwoFactor(
+    @Request() req: ExpressRequest,
+    @Body('password') password: string,
+  ) {
+    // Generate TOTP secret and QR code
+    const result = await this.authService.api.twoFactorEnable({
+      password,
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return {
+      secret: result.totpURI,
+      qrCode: result.qrCode,
+    };
+  }
+  
+  @Post('verify')
+  async verifyTwoFactor(
+    @Request() req: ExpressRequest,
+    @Body('code') code: string,
+  ) {
+    // Verify TOTP code to complete setup
+    await this.authService.api.twoFactorVerify({
+      code,
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { enabled: true };
+  }
+  
+  @Delete('disable')
+  async disableTwoFactor(
+    @Request() req: ExpressRequest,
+    @Body('password') password: string,
+  ) {
+    // Disable 2FA
+    await this.authService.api.twoFactorDisable({
+      password,
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { disabled: true };
+  }
+}
+```
+
+### Organization Management
+
+Work with Better Auth's organization plugin:
+
+```typescript org.controller.ts
+import { Controller, Get, Post, Request, Body } from '@nestjs/common';
+import { AuthService, Session, UserSession } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request as ExpressRequest } from 'express';
+import { auth } from '../auth';
+
+@Controller('organizations')
+export class OrganizationController {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  @Get()
+  async listOrganizations(@Request() req: ExpressRequest) {
+    // List all organizations the user belongs to
+    const orgs = await this.authService.api.listOrganizations({
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { organizations: orgs };
+  }
+  
+  @Post()
+  async createOrganization(
+    @Request() req: ExpressRequest,
+    @Body('name') name: string,
+    @Body('slug') slug: string,
+  ) {
+    // Create a new organization
+    const org = await this.authService.api.createOrganization({
+      name,
+      slug,
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { organization: org };
+  }
+  
+  @Get('members')
+  async getOrganizationMembers(
+    @Request() req: ExpressRequest,
+    @Session() session: UserSession,
+  ) {
+    const orgId = session.session.activeOrganizationId;
+    
+    if (!orgId) {
+      throw new Error('No active organization');
+    }
+    
+    // Get all members of the active organization
+    const members = await this.authService.api.listOrganizationMembers({
+      organizationId: orgId,
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { members };
+  }
+  
+  @Post('members/invite')
+  async inviteMember(
+    @Request() req: ExpressRequest,
+    @Body('email') email: string,
+    @Body('role') role: string,
+  ) {
+    // Invite a new member to the organization
+    const invitation = await this.authService.api.inviteMember({
+      email,
+      role,
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { invitation };
+  }
+}
+```
+
+### Custom Plugin APIs
+
+Access APIs from custom Better Auth plugins:
+
+```typescript custom.controller.ts
+import { Controller, Post, Request, Body } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { fromNodeHeaders } from 'better-auth/node';
+import type { Request as ExpressRequest } from 'express';
+import { auth } from '../auth';
+
+@Controller('custom')
+export class CustomController {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  @Post('api-key')
+  async createApiKey(
+    @Request() req: ExpressRequest,
+    @Body('name') name: string,
+  ) {
+    // Access custom plugin API (e.g., API key plugin)
+    const apiKey = await this.authService.api.createApiKey({
+      name,
+      headers: fromNodeHeaders(req.headers),
+    });
+    
+    return { apiKey };
+  }
+}
+```
+
+## Using in Services
+
+The `AuthService` can be injected into any NestJS service:
+
+```typescript notification.service.ts
+import { Injectable } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { auth } from '../auth';
+
+@Injectable()
+export class NotificationService {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  async notifyUserSessions(userId: string, message: string) {
+    // Get all sessions for a user
+    const sessions = await this.authService.api.listSessions({
+      userId,
+    });
+    
+    // Send notification to each active session
+    for (const session of sessions) {
+      await this.sendNotification(session.id, message);
+    }
+  }
+  
+  private async sendNotification(sessionId: string, message: string) {
+    // Implementation for sending notifications
+  }
+}
+```
+
+## Accessing the Full Instance
+
+For advanced use cases, access the complete Better Auth instance:
+
+```typescript advanced.service.ts
+import { Injectable } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { auth } from '../auth';
+
+@Injectable()
+export class AdvancedService {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  async getInternalConfig() {
+    // Access internal Better Auth configuration
+    const instance = this.authService.instance;
+    
+    return {
+      basePath: instance.options.basePath,
+      database: instance.options.database,
+      // Other internal properties
+    };
+  }
+}
+```
+
+<Warning>
+  Accessing the `instance` property exposes internal Better Auth APIs that may change between versions. Use `api` for stable, public APIs whenever possible.
+</Warning>
+
+## Error Handling
+
+Better Auth API methods may throw errors. Handle them appropriately:
+
+```typescript user.service.ts
+import { Injectable, UnauthorizedException, BadRequestException } from '@nestjs/common';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+import { auth } from '../auth';
+
+@Injectable()
+export class UserService {
+  constructor(
+    private readonly authService: AuthService<typeof auth>,
+  ) {}
+  
+  async updateUserEmail(headers: Headers, newEmail: string) {
+    try {
+      await this.authService.api.updateEmail({
+        email: newEmail,
+        headers,
+      });
+      
+      return { success: true };
+    } catch (error) {
+      if (error.message.includes('unauthorized')) {
+        throw new UnauthorizedException('Invalid session');
+      }
+      if (error.message.includes('email already exists')) {
+        throw new BadRequestException('Email already in use');
+      }
+      throw error;
+    }
+  }
+}
+```
+
+## Testing
+
+Mock the `AuthService` in your tests:
+
+```typescript user.controller.spec.ts
+import { Test } from '@nestjs/testing';
+import { UserController } from './user.controller';
+import { AuthService } from '@thallesp/nestjs-better-auth';
+
+describe('UserController', () => {
+  let controller: UserController;
+  let authService: jest.Mocked<AuthService>;
+  
+  beforeEach(async () => {
+    const mockAuthService = {
+      api: {
+        listUserAccounts: jest.fn(),
+        getSession: jest.fn(),
+      },
+    };
+    
+    const module = await Test.createTestingModule({
+      controllers: [UserController],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: mockAuthService,
+        },
+      ],
+    }).compile();
+    
+    controller = module.get<UserController>(UserController);
+    authService = module.get(AuthService);
+  });
+  
+  it('should list user accounts', async () => {
+    authService.api.listUserAccounts.mockResolvedValue([
+      { id: '1', providerId: 'google', accountId: 'test@example.com' },
+    ]);
+    
+    const result = await controller.getAccounts({ headers: {} } as any);
+    
+    expect(result.accounts).toHaveLength(1);
+  });
+});
+```
+
+## Related Resources
+
+<CardGroup cols={2}>
+  <Card title="AuthModule" icon="cube" href="/core/auth-module">
+    Configure the authentication module
+  </Card>
+  <Card title="Better Auth API" icon="book" href="https://www.better-auth.com/docs/api/auth-api">
+    Full Better Auth API reference
+  </Card>
+  <Card title="Plugins" icon="puzzle-piece" href="https://www.better-auth.com/docs/plugins/overview">
+    Browse available Better Auth plugins
+  </Card>
+  <Card title="Examples" icon="code" href="/core/auth-service">
+    View complete integration examples
+  </Card>
+</CardGroup>
